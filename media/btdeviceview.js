@@ -97,7 +97,7 @@ class BtList
         this.selectedDevice = null;
     }
 
-    addDevice(dev)
+    addDevice(dev, probe = true)
     {
         var n = this.items.length;
 
@@ -144,7 +144,7 @@ class BtList
 
         this.items.push(item);       
 
-        vscode.postMessage({ type: 'checkDeviceConnection', value: dev }); 
+        if (probe) vscode.postMessage({ type: 'checkDeviceConnection', value: dev });
     }
 
     clearDevices()
@@ -179,7 +179,7 @@ class BtList
         {
             this.items[i].setSelected(false);
 
-            if(this.items[i].item.mac===mac)
+            if(this.items[i].item.mac.toLowerCase()===mac.toLowerCase())
             {         
                 this.items[i].setSelected(true);
                 this.selectedDevice = this.items[i].item;
@@ -193,7 +193,7 @@ class BtList
     {
         for(var i=0;i<this.items.length;i++)
         {
-            if(this.items[i].item.mac===mac)
+            if(this.items[i].item.mac.toLowerCase()===mac.toLowerCase())
             {         
                 this.items[i].setStatus(status);
             }
@@ -204,7 +204,7 @@ class BtList
     {
         for(var i=0;i<this.items.length;i++)
         {
-            if(this.items[i].item.mac===mac)
+            if(this.items[i].item.mac.toLowerCase()===mac.toLowerCase())
             {         
                 this.items[i].setInfo(info);
             }
@@ -251,17 +251,18 @@ class BtList
                         document.getElementById('wait').className = 'wait';
                         document.getElementById('list').className = 'visible';
 
-                        //fill in found devices
+                        // Replace cached rows; retain an explicit selection and avoid implicit probes for MCP refreshes.
                         try
                         {
+                        devices.clearDevices();
                         for(var i=0;i<message.value.length;i++)
                             {
-                                devices.addDevice(message.value[i]);
+                                devices.addDevice(message.value[i], message.probe !== false);
                             }
 
-                            if(devices.items.length>=1)
+                            if(message.selectedMac)
                             {
-                                devices.setSelected(0);      
+                                devices.setSelectedByMac(message.selectedMac);
                             }
                         }
                         catch(e)

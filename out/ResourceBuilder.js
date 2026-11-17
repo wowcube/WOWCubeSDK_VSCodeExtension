@@ -11,6 +11,7 @@ const SoundEditor_1 = require("./SoundEditor");
 const ResourceBundle_1 = require("./ResourceBundle");
 const Output_1 = require("./Output");
 const ResourceStudioProvider_1 = require("./ResourceStudioProvider");
+const BuildProcess_1 = require("./BuildProcess");
 class ResourceBuilder {
     static register(context) {
         context.subscriptions.push(vscode.workspace.onDidSaveTextDocument(async (document) => {
@@ -31,10 +32,19 @@ class ResourceBuilder {
             }
         }));
     }
-    static async build(workspace, reason = 'build') {
+    static async build(workspace, reason = 'build', signal, output) {
+        if (signal?.aborted) {
+            throw new Error('Build cancelled.');
+        }
         const folder = path.resolve(workspace);
         const pending = this.builds.get(folder);
         if (pending) {
+            if (signal) {
+                // A save may already be compiling this revision. Wait without taking
+                // ownership of that process, then recheck the cache with our signal.
+                await pending;
+                return this.build(folder, reason, signal, output);
+            }
             if (reason !== 'pack') {
                 return pending;
             }
@@ -43,7 +53,7 @@ class ResourceBuilder {
             return this.build(folder, reason);
         }
         // Install the pending promise before saving a dirty document can fire a save event.
-        const build = Promise.resolve().then(() => this.compile(folder, reason));
+        const build = Promise.resolve().then(() => this.compile(folder, reason, signal, output));
         this.builds.set(folder, build);
         try {
             await build;
@@ -78,7 +88,7 @@ class ResourceBuilder {
         }
         return hash.digest('hex');
     }
-    static async compile(workspace, reason) {
+    static async compile(workspace, reason, signal, output) {
         const resources = path.join(workspace, 'wowcubeapp-resources.json');
         await ResourceStudioProvider_1.ResourceStudioProvider.flushEdits(resources);
         const document = vscode.workspace.textDocuments.find(item => item.uri.scheme === 'file' && path.resolve(item.uri.fsPath) === resources);
@@ -124,19 +134,25 @@ class ResourceBuilder {
         }
         channel.appendLine('[resource-builder] ' + (reason === 'save' ? 'Resource file saved. Building resources...' : 'Building resources...'));
         channel.show(true);
-        await new Promise((resolve, reject) => {
-            const child = cp.spawn(tool, [resources, '--build', path.join(workspace, 'wowcubeapp-build.json')], { cwd: workspace, windowsHide: true });
-            child.stdout?.on('data', data => channel.append(data.toString()));
-            child.stderr?.on('data', data => channel.append(data.toString()));
-            child.on('error', reject);
-            child.on('close', code => code === 0 ? resolve() : reject(new Error('Resource compilation failed with exit code ' + code + '.')));
-        });
+        if (signal) {
+            await (0, BuildProcess_1.runBuildProcess)(tool, [resources, '--build', path.join(workspace, 'wowcubeapp-build.json')], { cwd: workspace }, text => { channel.append(text); output?.(text); }, signal);
+        }
+        else {
+            await new Promise((resolve, reject) => {
+                const child = cp.spawn(tool, [resources, '--build', path.join(workspace, 'wowcubeapp-build.json')], { cwd: workspace, windowsHide: true });
+                child.stdout?.on('data', data => channel.append(data.toString()));
+                child.stderr?.on('data', data => channel.append(data.toString()));
+                child.on('error', reject);
+                child.on('close', code => code === 0 ? resolve() : reject(new Error('Resource compilation failed with exit code ' + code + '.')));
+            });
+        }
         const current = await fs.promises.readFile(resources);
         if (!contents.equals(current) || document?.isDirty || await this.fingerprint(workspace, current, await fs.promises.readFile(tool), bundle) !== hash) {
             throw new Error('Resource build inputs changed during resource compilation. Build again before compiling the app.');
         }
         await state.update(key, hash);
         channel.appendLine('[resource-builder] Resources built successfully.');
+        output?.('[resource-builder] Resources built successfully.\n');
     }
 }
 exports.ResourceBuilder = ResourceBuilder;

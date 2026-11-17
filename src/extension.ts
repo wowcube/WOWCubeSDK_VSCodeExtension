@@ -16,6 +16,7 @@ import { WOWCubeProjectProvider } from './WOWCubeProjectProvider';
 import { ExternalToolsPanel } from './ExternalToolsPanel';
 import { ResourceStudioProvider } from './ResourceStudioProvider';
 import { ResourceBuilder } from './ResourceBuilder';
+import {AIConnections} from './ai/AIConnections';
 
 import {Configuration, InstallationProblem} from './Configuration';
 import {Providers} from './Providers';
@@ -37,6 +38,7 @@ export async function activate(context: vscode.ExtensionContext)
 	await Configuration.init();
 	Configuration.context = context;
 	ResourceBuilder.register(context);
+    AIConnections.register(context);
 	
 	//initialize providers
 	Providers.init(context.extensionUri);

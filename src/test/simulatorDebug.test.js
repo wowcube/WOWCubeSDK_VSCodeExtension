@@ -36,6 +36,8 @@ const originalLoad = Module._load;
 Module._load = function(name, parent, isMain) {
     return name === 'vscode' ? vscode : originalLoad.call(this, name, parent, isMain);
 };
+const {SimulatorDebugAdapter} = require('../../out/SimulatorDebugAdapter');
+SimulatorDebugAdapter.resolve = async () => undefined;
 const {WOWCubeSimulatorDebugProvider: Provider} = require('../../out/WOWCubeSimulatorDebugProvider');
 Module._load = originalLoad;
 const originalPlatform = os.platform;
@@ -57,7 +59,7 @@ try {
     const original = JSON.stringify(portable);
     for (const platform of ['darwin', 'win32']) {
         os.platform = () => platform;
-        const resolved = provider.resolveDebugConfiguration(folder, portable);
+        const resolved = await provider.resolveDebugConfiguration(folder, portable);
         assert.strictEqual(resolved.type, platform === 'darwin' ? 'lldb-dap' : 'cppvsdbg');
         assert.strictEqual(resolved.cwd, path.join(project, 'app_test', 'bin'));
         assert.strictEqual(resolved.program, path.join(resolved.cwd, 'app_project with spaces')+(platform === 'win32' ? '.exe' : ''));
@@ -75,7 +77,7 @@ try {
             assert.deepStrictEqual(resolved.environment, []);
             assert.ok(!('stopOnEntry' in resolved));
         }
-        assert.deepStrictEqual(legacy.resolveDebugConfiguration(folder, resolved), resolved, 'Repeated resolution must be stable.');
+        assert.deepStrictEqual(await legacy.resolveDebugConfiguration(folder, resolved), resolved, 'Repeated resolution must be stable.');
     }
     assert.strictEqual(JSON.stringify(portable), original, 'Resolution must not mutate launch entries.');
 
@@ -83,7 +85,7 @@ try {
     const windows = {...portable, type: 'cppvsdbg', program: '${workspaceFolder}/app_test/bin/app_test.exe',
         cwd: '${workspaceFolder}/app_test/bin', args: ['--custom'], stopAtEntry: true,
         environment: [{name: 'TEST', value: 'yes'}], console: 'integratedTerminal'};
-    const mac = legacy.resolveDebugConfiguration(folder, windows);
+    const mac = await legacy.resolveDebugConfiguration(folder, windows);
     assert.strictEqual(mac.type, 'lldb-dap');
     assert.strictEqual(mac.program, '${workspaceFolder}/app_test/bin/app_test');
     assert.strictEqual(mac.cwd, windows.cwd);
@@ -93,7 +95,7 @@ try {
     assert.ok(!('environment' in mac));
     assert.ok(!('console' in mac));
     os.platform = () => 'win32';
-    const back = legacy.resolveDebugConfiguration(folder, mac);
+    const back = await legacy.resolveDebugConfiguration(folder, mac);
     assert.strictEqual(back.program, windows.program);
     assert.strictEqual(back.stopAtEntry, true);
     assert.deepStrictEqual(back.environment, windows.environment);
@@ -109,49 +111,49 @@ try {
     fs.writeFileSync(manifest, JSON.stringify({appFolder: 'app_test', simulatorDebug: platformSettings}));
     const manifestBefore = fs.readFileSync(manifest, 'utf8');
     os.platform = () => 'darwin';
-    const projectMac = provider.resolveDebugConfiguration(folder, portable);
+    const projectMac = await provider.resolveDebugConfiguration(folder, portable);
     assert.strictEqual(projectMac.type, 'lldb-dap');
     assert.strictEqual(projectMac.program, '${workspaceFolder}/app_test/bin/app_${workspaceFolderBasename}');
     assert.strictEqual(projectMac.cwd, '${workspaceFolder}/app_test/bin');
     assert.strictEqual(projectMac.disableASLR, true);
     assert.deepStrictEqual(projectMac.args, ['--mac']);
     assert.ok(!('stopAtEntry' in projectMac));
-    const upgradedWindows = legacy.resolveDebugConfiguration(folder, windows);
+    const upgradedWindows = await legacy.resolveDebugConfiguration(folder, windows);
     assert.strictEqual(upgradedWindows.program, projectMac.program, 'Manifest settings override legacy launch parameters.');
     assert.ok(!('console' in upgradedWindows));
-    assert.deepStrictEqual(legacy.resolveDebugConfiguration(folder, projectMac), projectMac);
+    assert.deepStrictEqual(await legacy.resolveDebugConfiguration(folder, projectMac), projectMac);
     os.platform = () => 'win32';
-    const projectWindows = provider.resolveDebugConfiguration(folder, portable);
+    const projectWindows = await provider.resolveDebugConfiguration(folder, portable);
     assert.strictEqual(projectWindows.type, 'cppvsdbg');
     assert.strictEqual(projectWindows.program, platformSettings.windows.program);
     assert.deepStrictEqual(projectWindows.args, ['--windows']);
     assert.strictEqual(projectWindows.stopAtEntry, true);
     assert.ok(!('disableASLR' in projectWindows));
     assert.strictEqual(fs.readFileSync(manifest, 'utf8'), manifestBefore, 'Resolving must not rewrite the build manifest.');
-    assert.deepStrictEqual(legacy.resolveDebugConfiguration(folder, projectWindows), projectWindows);
+    assert.deepStrictEqual(await legacy.resolveDebugConfiguration(folder, projectWindows), projectWindows);
     for (const simulatorDebug of [null, [], {windows: []}, {windows: {type: 'lldb-dap'}}]) {
         fs.writeFileSync(manifest, JSON.stringify({appFolder: 'app_test', simulatorDebug}));
-        assert.strictEqual(provider.resolveDebugConfiguration(folder, portable), undefined);
+        assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
         assert.match(errors.at(-1), /simulatorDebug/);
     }
     fs.writeFileSync(manifest, JSON.stringify({appFolder: 'app_test', simulatorDebug: {macos: {}}}));
-    assert.strictEqual(provider.resolveDebugConfiguration(folder, portable).type, 'cppvsdbg', 'An omitted platform uses compatibility defaults.');
+    assert.strictEqual((await provider.resolveDebugConfiguration(folder, portable)).type, 'cppvsdbg', 'An omitted platform uses compatibility defaults.');
     fs.writeFileSync(manifest, JSON.stringify({appFolder: 'app_test'}));
 
     for (const other of [
         {...windows, name: 'Other C++ launch'}, {...windows, preLaunchTask: 'Other task'},
         {...windows, request: 'attach'}, {...windows, type: 'node'}
     ]) {
-        assert.strictEqual(legacy.resolveDebugConfiguration(undefined, other), other);
+        assert.strictEqual(await legacy.resolveDebugConfiguration(undefined, other), other);
     }
-    assert.strictEqual(provider.resolveDebugConfiguration(undefined, portable), undefined);
+    assert.strictEqual(await provider.resolveDebugConfiguration(undefined, portable), undefined);
     installed.delete('ms-vscode.cpptools');
-    assert.strictEqual(provider.resolveDebugConfiguration(folder, portable), undefined);
+    assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
     assert.match(errors.at(-1), /ms-vscode.cpptools/);
     installed.add('ms-vscode.cpptools');
     os.platform = () => 'darwin';
     installed.delete('llvm-vs-code-extensions.lldb-dap');
-    assert.strictEqual(provider.resolveDebugConfiguration(folder, portable), undefined);
+    assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
     assert.match(errors.at(-1), /llvm-vs-code-extensions.lldb-dap/);
     installed.add('llvm-vs-code-extensions.lldb-dap');
     await new Promise(resolve => setImmediate(resolve));
@@ -160,7 +162,7 @@ try {
         os.platform = () => platform;
         installed.delete(extension);
         selection = 'Install';
-        assert.strictEqual(provider.resolveDebugConfiguration(folder, portable), undefined);
+        assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
         assert.deepStrictEqual(prompts.at(-1), ['Install']);
         await new Promise(resolve => setImmediate(resolve));
         assert.deepStrictEqual(installations.at(-1), {command: 'workbench.extensions.installExtension', extension});
@@ -169,20 +171,30 @@ try {
     }
     installError = new Error('Marketplace unavailable');
     installed.delete('ms-vscode.cpptools');
-    provider.resolveDebugConfiguration(folder, portable);
+    await provider.resolveDebugConfiguration(folder, portable);
     await new Promise(resolve => setImmediate(resolve));
     assert.match(errors.at(-1), /Unable to install ms-vscode.cpptools: Marketplace unavailable/);
     installError = undefined;
     selection = undefined;
     installed.add('ms-vscode.cpptools');
     os.platform = () => 'linux';
-    assert.strictEqual(provider.resolveDebugConfiguration(folder, portable), undefined);
+    assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
     os.platform = () => 'darwin';
     fs.writeFileSync(manifest, '{}');
-    assert.strictEqual(provider.resolveDebugConfiguration(folder, portable), undefined);
+    assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
     assert.match(errors.at(-1), /appFolder/);
     fs.writeFileSync(manifest, '{');
-    assert.strictEqual(provider.resolveDebugConfiguration(folder, portable), undefined);
+    assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
+
+    fs.writeFileSync(manifest, JSON.stringify({appFolder: 'app_test'}));
+    SimulatorDebugAdapter.resolve = async () => '/opt/homebrew/opt/lldb/bin/lldb-dap';
+    const discovered = await provider.resolveDebugConfiguration(folder, portable);
+    assert.strictEqual(discovered.debugAdapterExecutable, '/opt/homebrew/opt/lldb/bin/lldb-dap');
+    SimulatorDebugAdapter.resolve = async () => { throw new Error('lldb-dap executable is missing. Run brew install lldb.'); };
+    assert.strictEqual(await provider.resolveDebugConfiguration(folder, portable), undefined);
+    assert.match(errors.at(-1), /WOWCube simulator:.*brew install lldb/);
+    os.platform = () => 'win32';
+    assert.strictEqual((await provider.resolveDebugConfiguration(folder, portable)).type, 'cppvsdbg', 'Windows must not probe LLDB.');
 
     const launch = Provider.createLaunchFile();
     const recommendations = {recommendations: ['llvm-vs-code-extensions.lldb-dap', 'other.extension', 'ms-vscode.cpptools'],

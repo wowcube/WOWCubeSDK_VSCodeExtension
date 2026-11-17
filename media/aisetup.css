@@ -1,0 +1,55 @@
+/* Presentation comes from reset.css, vscode.css and main.css, as in WizardPanel.
+   These rules only arrange the AI-specific content and controls. */
+.ai-title { margin-top: 10px; margin-bottom: 10px; font-size: 24px; }
+.ai-subtitle { margin-top: 10px; margin-bottom: 10px; font-size: 16px; }
+.ai-section-heading h2 { margin: 10px 0; font-size: 14px; }
+#setup > section + section { margin-top: 30px; }
+.assistant[aria-disabled="true"] { opacity: .5; cursor: default; }
+#project-context { margin: 0 0 15px; overflow-wrap: anywhere; }
+.ai-item-title { display: block; margin: 5px; }
+.installation { margin-top: 10px; }
+.installation p { margin-bottom: 10px; }
+details { margin: 10px 0; }
+summary { cursor: pointer; }
+li { margin: 7px 0; overflow-wrap: anywhere; }
+/* The shared selector uses content-box sizing with a 1px native border. */
+#access { width: calc(100% - 2px); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+button:disabled { opacity: .5; cursor: default; }
+.ai-setup-page { position: absolute; inset: 0 20px; display: flex; flex-direction: column; }
+.ai-setup-page > header, .ai-action-area { flex: none; }
+.ai-setup-page > .view { position: static; flex: 1; min-height: 0; padding-top: 8px; }
+.ai-action-area { padding: 10px 0 20px; border-top: 1px solid var(--vscode-editorIndentGuide-background); }
+#setup-next { margin: 5px 0 10px; overflow-wrap: anywhere; }
+.ai-notice { margin: 10px 0; overflow-wrap: anywhere; }
+footer { margin-top: 30px; }
+[hidden] { display: none !important; }
+
+#project-path { display: block; margin: 0 0 10px; overflow-wrap: anywhere; }
+#diagnostics { margin-top: 15px; }
+#diagnostics h3 { margin-bottom: 10px; }
+.ai-diagnostic-row { padding: 10px; overflow-wrap: anywhere; }
+.ai-diagnostic-row + .ai-diagnostic-row { border-top: 1px solid var(--vscode-widget-shadow); }
+.ai-diagnostic-row p { margin-top: 5px; }
+.ai-diagnostic-row button { margin-top: 8px; }
+.ai-diagnostic-row .itemdesc { white-space: pre-wrap; }
+
+#connection-summary h2 { font-size: 18px; margin: 0 0 10px; }
+#connection-summary p, #next-step { margin: 10px 0; }
+#access-label { display: block; margin-bottom: 10px; }
+#troubleshooting { margin-top: 30px; }
+#troubleshooting > p { margin: 10px 0; }
+
+/* Keep shared button appearance; align actions with the page content. */
+.ai-setup-page .open-wizard-button { margin-left: 0; margin-right: 0; }
+
+/* Primary action matches the New Cubeapp Wizard generation button. */
+.ai-primary-action { width: 100%; max-width: none; height: 40px; margin: 0; }
+
+.connection-progress { border: 1px solid var(--vscode-focusBorder, #007acc); border-left-width: 4px; background: var(--vscode-textBlockQuote-background, rgba(0,122,204,.08)); padding: 16px; margin: 15px 0 25px; overflow-wrap: anywhere; }
+.connection-progress h2 { font-size: 18px; margin: 0 0 10px; }
+.connection-progress p { margin: 10px 0; white-space: pre-wrap; }
+.connection-progress ol { padding-left: 20px; }
+#progress-project { display: block; margin: 8px 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+#progress-waiting { font-weight: bold; }
+.connection-progress.complete { border-color: var(--vscode-testing-iconPassed, #388a34); }

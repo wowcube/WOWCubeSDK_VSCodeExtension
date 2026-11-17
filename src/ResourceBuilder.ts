@@ -8,6 +8,7 @@ import { SoundEditor } from './SoundEditor';
 import { ResourceBundle, ResourceBundles } from './ResourceBundle';
 import { Output } from './Output';
 import { ResourceStudioProvider } from './ResourceStudioProvider';
+import {runBuildProcess} from './BuildProcess';
 
 export class ResourceBuilder
 {
@@ -35,19 +36,27 @@ export class ResourceBuilder
 		}));
 	}
 
-	public static async build(workspace:string, reason:'save' | 'build' | 'pack' = 'build'):Promise<void>
+	public static async build(workspace:string, reason:'save' | 'build' | 'pack' = 'build', signal?:AbortSignal, output?:(text:string) => void):Promise<void>
 	{
+		if(signal?.aborted) { throw new Error('Build cancelled.'); }
 		const folder = path.resolve(workspace);
 		const pending = this.builds.get(folder);
 		if(pending)
 		{
+            if(signal)
+            {
+                // A save may already be compiling this revision. Wait without taking
+                // ownership of that process, then recheck the cache with our signal.
+                await pending;
+                return this.build(folder, reason, signal, output);
+            }
 			if(reason !== 'pack') { return pending; }
 			// An explicit pack must run even if the pending request only checks the cache.
 			await pending.catch(() => {});
 			return this.build(folder, reason);
 		}
 		// Install the pending promise before saving a dirty document can fire a save event.
-		const build = Promise.resolve().then(() => this.compile(folder, reason));
+		const build = Promise.resolve().then(() => this.compile(folder, reason, signal, output));
 		this.builds.set(folder, build);
 		try { await build; }
 		finally { if(this.builds.get(folder) === build) { this.builds.delete(folder); } }
@@ -72,7 +81,7 @@ export class ResourceBuilder
 		return hash.digest('hex');
 	}
 
-	private static async compile(workspace:string, reason:'save' | 'build' | 'pack'):Promise<void>
+	private static async compile(workspace:string, reason:'save' | 'build' | 'pack', signal?:AbortSignal, output?:(text:string) => void):Promise<void>
 	{
 		const resources = path.join(workspace, 'wowcubeapp-resources.json');
 		await ResourceStudioProvider.flushEdits(resources);
@@ -107,6 +116,13 @@ export class ResourceBuilder
 		}
 		channel.appendLine('[resource-builder] '+(reason === 'save' ? 'Resource file saved. Building resources...' : 'Building resources...'));
 		channel.show(true);
+        if(signal)
+        {
+            await runBuildProcess(tool, [resources, '--build', path.join(workspace, 'wowcubeapp-build.json')],
+                {cwd:workspace}, text => { channel.append(text); output?.(text); }, signal);
+        }
+        else
+        {
 		await new Promise<void>((resolve, reject) =>
 		{
 			const child = cp.spawn(tool, [resources, '--build', path.join(workspace, 'wowcubeapp-build.json')], {cwd:workspace, windowsHide:true});
@@ -115,6 +131,8 @@ export class ResourceBuilder
 			child.on('error', reject);
 			child.on('close', code => code === 0 ? resolve() : reject(new Error('Resource compilation failed with exit code '+code+'.')));
 		});
+        }
+
 		const current = await fs.promises.readFile(resources);
 		if(!contents.equals(current) || document?.isDirty || await this.fingerprint(workspace, current, await fs.promises.readFile(tool), bundle) !== hash)
 		{
@@ -122,5 +140,6 @@ export class ResourceBuilder
 		}
 		await state.update(key, hash);
 		channel.appendLine('[resource-builder] Resources built successfully.');
+        output?.('[resource-builder] Resources built successfully.\n');
 	}
 }

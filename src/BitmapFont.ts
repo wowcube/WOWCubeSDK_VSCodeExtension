@@ -40,3 +40,12 @@ export function parseBitmapFont(bytes:Uint8Array):BitmapFont
 	if(!font.glyphs.some(glyph => glyph.code === 110)) { throw new Error('The font must contain “n” (character 110). The engine needs it to draw labels and calculate spacing.'); }
 	font.glyphs.sort((a, b) => a.code - b.code); return font;
 }
+
+/** Shared by Resource Studio and MCP inspection; does not decode the binary font as text. */
+export function parseBitmapFontWithAtlas(bytes:Uint8Array, atlas:Uint8Array):BitmapFont
+{
+    const font = parseBitmapFont(bytes), png = Buffer.from(atlas);
+    if(png.length < 33 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== font.width || png.readUInt32BE(20) !== font.height)
+    { throw new Error('The PNG atlas must match the font dimensions ('+font.width+' × '+font.height+').'); }
+    return font;
+}

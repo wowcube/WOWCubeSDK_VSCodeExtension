@@ -1,16 +1,19 @@
 import * as path from 'path';
 import * as fs from 'fs';
-import * as cp from 'child_process';
+import {runBuildProcess} from './BuildProcess';
+
+export interface DeploymentOptions {signal?:AbortSignal; output?:(text:string) => void; guard?:() => Promise<void>;}
 import { Configuration } from './Configuration';
 import { Output } from './Output';
 import { Providers } from './Providers';
 
 export class DeviceDeployment
 {
-	public static async upload(mac:string, source:string, application?:{guid1:string; guid2:string}):Promise<void>
+	public static async upload(mac:string, source:string, application?:{guid1:string; guid2:string}, options:DeploymentOptions = {}):Promise<void>
 	{
 		if(Configuration.isDeviceBusy(mac)) { throw new Error('The selected WOWCube device is busy. Wait for its current operation to finish.'); }
 		const channel = Output.channel();
+        const command = async (args:string[], operation:string) => { await options.guard?.(); return DeviceDeployment.command(args,operation,options); };
 		Configuration.setDeviceBusy(mac, true);
 		try
 		{
@@ -26,7 +29,7 @@ export class DeviceDeployment
 			const device = Configuration.getCurrentDevice();
 			const destination = device?.mac === mac && device.name ? device.name+' ('+mac+')' : mac;
 			channel.appendLine('Uploading '+path.basename(source)+' to '+destination+'...');
-			await DeviceDeployment.command(args, 'upload');
+			await command(args, 'upload');
 			channel.appendLine('Upload complete.');
 			if(application)
 			{
@@ -42,7 +45,7 @@ export class DeviceDeployment
 						channel.appendLine('Application is not listed yet. Retrying application list ('+retry+'/'+maxRetries+') in two seconds...');
 						await new Promise<void>(resolve => setTimeout(resolve, 2000));
 					}
-					const catalog = await DeviceDeployment.command(['ci', '-f', '-c', '-al', '-a', mac], 'application list refresh');
+					const catalog = await command(['ci', '-f', '-c', '-al', '-a', mac], 'application list refresh');
 					app = Array.from(catalog.matchAll(/^(.+) \(([^\r\n]*)\) guid1=([0-9a-fA-F]{16}) guid2=([0-9a-fA-F]{16})\r?$/gm))
 						.find(entry => entry[3].toLowerCase() === guid1 && entry[4].toLowerCase() === guid2);
 					if(app) { break; }
@@ -51,7 +54,7 @@ export class DeviceDeployment
 				channel.appendLine('Waiting one second before launch...');
 				await new Promise<void>(resolve => setTimeout(resolve, 1000));
 				channel.appendLine('Starting '+app[1]+'...');
-				await DeviceDeployment.command(['ra', '-g1', app[3], '-g2', app[4], '-a', mac], 'launch');
+				await command(['ra', '-g1', app[3], '-g2', app[4], '-a', mac], 'launch');
 				channel.appendLine('Launch command sent.');
 			}
 		}
@@ -62,29 +65,27 @@ export class DeviceDeployment
 		}
 	}
 
-	private static async command(args:string[], operation:string):Promise<string>
-	{
-		const channel = Output.channel();
-		return new Promise<string>((resolve, reject) =>
-		{
-			let failed = false;
-			let pending = '';
-			let stdout = '';
-			const proc = cp.spawn(path.join(Configuration.getUtilsPath(), Configuration.getLoader()), args, {env:process.env, windowsHide:true});
-			const output = (data:Buffer) =>
-			{
-				const text = data.toString();
-				channel.append(text);
-				// Some loader versions report an error in their output despite returning zero.
-				pending = (pending + text).slice(-8192);
-				if(/\berror:/i.test(pending)) { failed = true; }
-			};
-			proc.stdout?.on('data', (data:Buffer) => { stdout += data.toString(); output(data); });
-			proc.stderr?.on('data', output);
-			proc.once('error', reject);
-			proc.once('close', code => code === 0 && !failed ? resolve(stdout) : reject(new Error('Device '+operation+' failed'+(code === null ? '.' : ' (exit code '+code+').')+' See Output for details.')));
-		});
-	}
+    private static async command(args:string[], operation:string, options:DeploymentOptions = {}):Promise<string>
+    {
+        const channel = Output.channel(), controller = new AbortController();
+        let stdout = '', failed = false;
+        const abort = () => controller.abort();
+        options.signal?.addEventListener('abort',abort,{once:true});
+        if(options.signal?.aborted) { abort(); }
+        const timer = setTimeout(abort,120000); timer.unref();
+        try
+        {
+            await runBuildProcess(path.join(Configuration.getUtilsPath(),Configuration.getLoader()),args,{env:process.env},text => {
+                channel.append(text); options.output?.(text);
+                stdout = (stdout+text).slice(-1024*1024);
+                if(/\berror:/i.test(stdout)) { failed = true; }
+            },controller.signal);
+            if(failed) { throw new Error('The loader reported an error.'); }
+            return stdout;
+        }
+        catch { throw new Error('Device '+operation+' failed or was cancelled/timed out. Partial device changes may remain. See Output for details.'); }
+        finally { clearTimeout(timer); options.signal?.removeEventListener('abort',abort); }
+    }
 
 	public static async uploadAndRun(source:string, application:{guid1:string; guid2:string}):Promise<void>
 	{

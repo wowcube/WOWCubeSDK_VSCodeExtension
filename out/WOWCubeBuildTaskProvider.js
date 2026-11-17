@@ -14,6 +14,8 @@ const ResourceBuilder_1 = require("./ResourceBuilder");
 const DeviceDeployment_1 = require("./DeviceDeployment");
 const BuildPrerequisites_1 = require("./BuildPrerequisites");
 const CMakeBuildCache_1 = require("./CMakeBuildCache");
+const BuildProcess_1 = require("./BuildProcess");
+const activeBuilds = new Set();
 class WOWCubeBuildTaskProvider {
     constructor(workspaceRoot) {
         this.workspaceRoot = workspaceRoot;
@@ -28,6 +30,10 @@ class WOWCubeBuildTaskProvider {
             return this.getTask(definition.action, definition.target, definition);
         }
         return undefined;
+    }
+    static async buildForAgent(workspace, target, signal, output) {
+        const terminal = new WOWCubeBuildTaskTerminal(workspace, 'build', target, () => undefined, () => { }, signal, output);
+        await terminal.runBuild(target, false);
     }
     getTasks() {
         if (this.tasks !== undefined) {
@@ -58,18 +64,35 @@ class WOWCubeBuildTaskProvider {
 exports.WOWCubeBuildTaskProvider = WOWCubeBuildTaskProvider;
 WOWCubeBuildTaskProvider.wowCubeBuildScriptType = 'wowsdkbuild';
 class WOWCubeBuildTaskTerminal {
-    constructor(workspaceRoot, action, target, getSharedState, setSharedState) {
+    constructor(workspaceRoot, action, target, getSharedState, setSharedState, signal, output) {
         this.workspaceRoot = workspaceRoot;
         this.action = action;
         this.target = target;
         this.getSharedState = getSharedState;
         this.setSharedState = setSharedState;
+        this.signal = signal;
+        this.output = output;
         this.writeEmitter = Output_1.Output.terminal();
         this.onDidWrite = this.writeEmitter.event;
         this.closeEmitter = Output_1.Output.terminalClose();
         this.onDidClose = this.closeEmitter.event;
+        this.abort = new AbortController();
         this._channel = Output_1.Output.channel();
         this.workspace = workspaceRoot;
+        this.signal = signal || this.abort.signal;
+        if (output) {
+            const channel = this._channel;
+            this._channel = new Proxy(channel, { get: (target, key) => {
+                    if (key === 'append') {
+                        return (text) => { output(text); target.append(text); };
+                    }
+                    if (key === 'appendLine') {
+                        return (text) => { output(text + '\n'); target.appendLine(text); };
+                    }
+                    const value = Reflect.get(target, key);
+                    return typeof value === 'function' ? value.bind(target) : value;
+                } });
+        }
     }
     open(initialDimensions) {
         /*
@@ -86,9 +109,7 @@ class WOWCubeBuildTaskTerminal {
         if (this.action == 'build') {
             // F5 may have just compiled resources on save; keep that output visible.
             this._channel.show(true);
-            const build = this.target === 'resources' ? this.doBuildResources('pack') :
-                this.target === 'emulator' ? this.doBuildSimulator() :
-                    this.target === 'device' ? this.doBuildARMModule() : undefined;
+            const build = this.runBuild(this.target === 'emulator' ? 'simulator' : this.target, true);
             build?.then(() => this.closeEmitter.fire(0), exception => {
                 this._channel.appendLine('Build failed: ' + (exception instanceof Error ? exception.message : String(exception)));
                 this.closeEmitter.fire(1);
@@ -125,6 +146,7 @@ class WOWCubeBuildTaskTerminal {
     }
     close() {
         // The terminal has been closed. Shutdown the build.
+        this.abort.abort();
         if (this.fileWatcher) {
             this.fileWatcher.dispose();
         }
@@ -132,6 +154,33 @@ class WOWCubeBuildTaskTerminal {
     printOutput(data) {
         this._channel.appendLine(data);
         this._channel.show(true);
+    }
+    async runBuild(target, deploy) {
+        const key = path.resolve(this.workspace);
+        if (activeBuilds.has(key)) {
+            throw new Error('A build is already running for this project. Wait for it to finish.');
+        }
+        if (this.signal?.aborted) {
+            throw new Error('Build cancelled.');
+        }
+        activeBuilds.add(key);
+        try {
+            if (target === 'resources') {
+                await this.doBuildResources('pack');
+            }
+            else if (target === 'simulator') {
+                await this.doBuildSimulator();
+            }
+            else if (target === 'device') {
+                await this.doBuildARMModule(deploy);
+            }
+            else {
+                throw new Error('Unsupported build target: ' + target);
+            }
+        }
+        finally {
+            activeBuilds.delete(key);
+        }
     }
     async doBuildSimulator() {
         const tools = await BuildPrerequisites_1.BuildPrerequisites.require('simulator');
@@ -144,16 +193,14 @@ class WOWCubeBuildTaskTerminal {
             this._channel.appendLine('SDK source or project location changed. Reset simulator CMake cache.');
         }
         this._channel.appendLine('Building simulator...');
-        await new Promise((resolve, reject) => {
-            const options = { cwd: appFolder, env: tools.env, windowsHide: true };
-            const proc = Configuration_1.Configuration.isWindows() ? cp.exec('"' + buildScript + '"', options) : cp.spawn('/bin/bash', [buildScript, appFolder], options);
-            proc.stdout?.on('data', data => this._channel.append(data.toString()));
-            proc.stderr?.on('data', data => this._channel.append(data.toString()));
-            proc.on('error', reject);
-            proc.on('close', code => code === 0 ? resolve() : reject(new Error('Simulator build failed with exit code ' + code + '.')));
-        });
+        if (Configuration_1.Configuration.isWindows()) {
+            await (0, BuildProcess_1.runBuildProcess)(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '""%WOWCUBE_BUILD_SCRIPT%" "%WOWCUBE_BUILD_FOLDER%""'], { cwd: appFolder, env: { ...tools.env, WOWCUBE_BUILD_SCRIPT: buildScript, WOWCUBE_BUILD_FOLDER: appFolder } }, text => this._channel.append(text), this.signal);
+        }
+        else {
+            await (0, BuildProcess_1.runBuildProcess)('/bin/bash', [buildScript, appFolder], { cwd: appFolder, env: tools.env }, text => this._channel.append(text), this.signal);
+        }
     }
-    async doBuildARMModule() {
+    async doBuildARMModule(deploy = true) {
         const tools = await BuildPrerequisites_1.BuildPrerequisites.require('device');
         await this.doBuildResources();
         const sourceDir = path.join(Configuration_1.Configuration.getWOWSDKPath(), 'sdk', Configuration_1.Configuration.getCurrentVersion(), 'c', 'octavios', 'apps');
@@ -170,15 +217,12 @@ class WOWCubeBuildTaskTerminal {
         ];
         for (const command of commands) {
             this._channel.appendLine(command.tool === tools.cmake ? 'Building cubeapp...' : 'Linking OCT file...');
-            await new Promise((resolve, reject) => {
-                const proc = cp.spawn(command.tool, command.args, { cwd: appFolder, env: tools.env, windowsHide: true });
-                proc.stdout?.on('data', data => this._channel.append(data.toString()));
-                proc.stderr?.on('data', data => this._channel.append(data.toString()));
-                proc.on('error', reject);
-                proc.on('close', code => code === 0 ? resolve() : reject(new Error(command.tool + ' failed with exit code ' + code + '.')));
-            });
+            await (0, BuildProcess_1.runBuildProcess)(command.tool, command.args, { cwd: appFolder, env: tools.env }, text => this._channel.append(text), this.signal);
         }
         this._channel.appendLine('Build completed.');
+        if (!deploy) {
+            return;
+        }
         try {
             await DeviceDeployment_1.DeviceDeployment.uploadAndRun(path.resolve(appFolder, build_json.appFolder + '.oct'), build_json.metadata?.application);
         }
@@ -187,7 +231,7 @@ class WOWCubeBuildTaskTerminal {
         }
     }
     async doBuildResources(reason = 'build') {
-        await ResourceBuilder_1.ResourceBuilder.build(this.workspace, reason);
+        await ResourceBuilder_1.ResourceBuilder.build(this.workspace, reason, this.signal, this.output);
     }
     doCompileRust(action) {
         return new Promise((resolve, reject) => {

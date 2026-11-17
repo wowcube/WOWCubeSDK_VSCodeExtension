@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ResourceStudioProvider = void 0;
 const vscode = require("vscode");
+const ResourceEdits_1 = require("./ResourceEdits");
 const path = require("path");
 const crypto = require("crypto");
 const getNonce_1 = require("./getNonce");
@@ -21,7 +22,6 @@ class ResourceStudioProvider {
     constructor(context) {
         this.context = context;
         this.pendingSources = new Map();
-        this.editQueues = new Map();
         this.sourceSelections = new Map();
     }
     static register(context) {
@@ -90,7 +90,7 @@ class ResourceStudioProvider {
         const editorKey = path.resolve(document.uri.fsPath);
         const flushRequests = new Map();
         const flushEdits = async () => {
-            await this.editQueues.get(document.uri.toString());
+            await ResourceEdits_1.ResourceEdits.flush(document.uri);
             if (disposed || !panel.visible) {
                 return;
             }
@@ -235,11 +235,11 @@ class ResourceStudioProvider {
                             await updateWebview();
                             break;
                         case 'flushedEdits':
-                            await this.editQueues.get(document.uri.toString());
+                            await ResourceEdits_1.ResourceEdits.flush(document.uri);
                             flushRequests.get(message.requestId)?.(typeof message.error === 'string' ? message.error : undefined);
                             break;
                         case 'save':
-                            await this.editQueues.get(document.uri.toString());
+                            await ResourceEdits_1.ResourceEdits.flush(document.uri);
                             if (!await document.save()) {
                                 throw new Error('Unable to save the resource bundle.');
                             }
@@ -528,39 +528,7 @@ class ResourceStudioProvider {
         });
     }
     async edit(document, version, change) {
-        const key = document.uri.toString();
-        const previous = this.editQueues.get(key) || Promise.resolve();
-        const current = previous.catch(() => { }).then(async () => {
-            if (document.version !== version) {
-                throw new Error('The bundle changed in another editor. Review the refreshed values and try again.');
-            }
-            const bundle = ResourceBundle_1.ResourceBundles.parse(document.getText());
-            const previousAliases = SpriteSequence_1.SpriteSequences.aliasErrors(bundle);
-            if (await change(bundle) === false) {
-                return;
-            }
-            if (document.version !== version) {
-                throw new Error('The bundle changed while generating the palette. Review the refreshed values and try again.');
-            }
-            const errors = [...ResourceBundle_1.ResourceBundles.validate(bundle), ...SpriteSequence_1.SpriteSequences.aliasErrors(bundle).filter(error => !previousAliases.includes(error))];
-            if (errors.length) {
-                throw new Error(errors.join('\n'));
-            }
-            const edit = new vscode.WorkspaceEdit();
-            edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), JSON.stringify(bundle, null, 2) + '\n');
-            if (!await vscode.workspace.applyEdit(edit)) {
-                throw new Error('Unable to update the resource bundle.');
-            }
-        });
-        this.editQueues.set(key, current);
-        try {
-            await current;
-        }
-        finally {
-            if (this.editQueues.get(key) === current) {
-                this.editQueues.delete(key);
-            }
-        }
+        await ResourceEdits_1.ResourceEdits.apply(document, version, change);
     }
     async generatePalette(projectUri, bundle, palette, size) {
         const sizeError = ResourceValidation.paletteSize(size);

@@ -14,6 +14,9 @@ import { ResourceBuilder } from './ResourceBuilder';
 import { DeviceDeployment } from './DeviceDeployment';
 import { BuildPrerequisites } from './BuildPrerequisites';
 import { CMakeBuildCache } from './CMakeBuildCache';
+import {runBuildProcess} from './BuildProcess';
+
+const activeBuilds = new Set<string>();
 
 interface WOWCubeBuildTaskDefinition extends vscode.TaskDefinition 
 {
@@ -57,6 +60,12 @@ export class WOWCubeBuildTaskProvider implements vscode.TaskProvider
 		}
 		return undefined;
 	}
+
+    public static async buildForAgent(workspace:string, target:'resources' | 'simulator' | 'device', signal:AbortSignal, output:(text:string) => void):Promise<void>
+    {
+        const terminal = new WOWCubeBuildTaskTerminal(workspace, 'build', target, () => undefined, () => {}, signal, output);
+        await terminal.runBuild(target, false);
+    }
 
 	private getTasks(): vscode.Task[] 
     {
@@ -102,13 +111,26 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 	onDidClose?: vscode.Event<number> = this.closeEmitter.event;
 
 	private fileWatcher: vscode.FileSystemWatcher | undefined;
+    private abort = new AbortController();
 
 	private workspace:string;
 	private _channel: vscode.OutputChannel = Output.channel();
 
-	constructor(private workspaceRoot: string, private action: string, private target: string, private getSharedState: () => string | undefined, private setSharedState: (state: string) => void) 
+	constructor(private workspaceRoot: string, private action: string, private target: string, private getSharedState: () => string | undefined, private setSharedState: (state: string) => void, private signal?:AbortSignal, private output?:(text:string) => void)
     {
 		this.workspace = workspaceRoot;
+        this.signal = signal || this.abort.signal;
+        if(output)
+        {
+            const channel = this._channel;
+            this._channel = new Proxy(channel, {get:(target, key) =>
+            {
+                if(key === 'append') { return (text:string) => { output(text); target.append(text); }; }
+                if(key === 'appendLine') { return (text:string) => { output(text+'\n'); target.appendLine(text); }; }
+                const value = Reflect.get(target, key);
+                return typeof value === 'function' ? value.bind(target) : value;
+            }});
+        }
 	}
 
 	open(initialDimensions: vscode.TerminalDimensions | undefined): void 
@@ -129,9 +151,7 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 		{
 			// F5 may have just compiled resources on save; keep that output visible.
 			this._channel.show(true);
-			const build = this.target === 'resources' ? this.doBuildResources('pack') :
-				this.target === 'emulator' ? this.doBuildSimulator() :
-				this.target === 'device' ? this.doBuildARMModule() : undefined;
+			const build = this.runBuild(this.target === 'emulator' ? 'simulator' : this.target, true);
 			build?.then(() => this.closeEmitter.fire(0), exception =>
 			{
 				this._channel.appendLine('Build failed: '+(exception instanceof Error ? exception.message : String(exception)));
@@ -178,6 +198,7 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 	close(): void 
     {
 		// The terminal has been closed. Shutdown the build.
+        this.abort.abort();
 		if (this.fileWatcher) 
         {
 			this.fileWatcher.dispose();
@@ -189,6 +210,22 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 		this._channel.appendLine(data);
 		this._channel.show(true);
 	}
+
+    public async runBuild(target:string, deploy:boolean):Promise<void>
+    {
+        const key = path.resolve(this.workspace);
+        if(activeBuilds.has(key)) { throw new Error('A build is already running for this project. Wait for it to finish.'); }
+        if(this.signal?.aborted) { throw new Error('Build cancelled.'); }
+        activeBuilds.add(key);
+        try
+        {
+            if(target === 'resources') { await this.doBuildResources('pack'); }
+            else if(target === 'simulator') { await this.doBuildSimulator(); }
+            else if(target === 'device') { await this.doBuildARMModule(deploy); }
+            else { throw new Error('Unsupported build target: '+target); }
+        }
+        finally { activeBuilds.delete(key); }
+    }
 
 	private async doBuildSimulator():Promise<void>
 	{
@@ -203,18 +240,18 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 			this._channel.appendLine('SDK source or project location changed. Reset simulator CMake cache.');
 		}
 		this._channel.appendLine('Building simulator...');
-		await new Promise<void>((resolve, reject) =>
-		{
-			const options = {cwd:appFolder, env:tools.env, windowsHide:true};
-			const proc = Configuration.isWindows() ? cp.exec('"'+buildScript+'"', options) : cp.spawn('/bin/bash', [buildScript, appFolder], options);
-			proc.stdout?.on('data', data => this._channel.append(data.toString()));
-			proc.stderr?.on('data', data => this._channel.append(data.toString()));
-			proc.on('error', reject);
-			proc.on('close', code => code === 0 ? resolve() : reject(new Error('Simulator build failed with exit code '+code+'.')));
-		});
+        if(Configuration.isWindows())
+        {
+            await runBuildProcess(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '""%WOWCUBE_BUILD_SCRIPT%" "%WOWCUBE_BUILD_FOLDER%""'],
+                {cwd:appFolder, env:{...tools.env, WOWCUBE_BUILD_SCRIPT:buildScript, WOWCUBE_BUILD_FOLDER:appFolder}}, text => this._channel.append(text), this.signal);
+        }
+        else
+        {
+            await runBuildProcess('/bin/bash', [buildScript, appFolder], {cwd:appFolder, env:tools.env}, text => this._channel.append(text), this.signal);
+        }
 	}
 
-	private async doBuildARMModule():Promise<void>
+	private async doBuildARMModule(deploy:boolean = true):Promise<void>
 	{
 		const tools = await BuildPrerequisites.require('device');
 		await this.doBuildResources();
@@ -234,16 +271,10 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 		for(const command of commands)
 		{
 			this._channel.appendLine(command.tool === tools.cmake ? 'Building cubeapp...' : 'Linking OCT file...');
-			await new Promise<void>((resolve, reject) =>
-			{
-				const proc = cp.spawn(command.tool, command.args, {cwd:appFolder, env:tools.env, windowsHide:true});
-				proc.stdout?.on('data', data => this._channel.append(data.toString()));
-				proc.stderr?.on('data', data => this._channel.append(data.toString()));
-				proc.on('error', reject);
-				proc.on('close', code => code === 0 ? resolve() : reject(new Error(command.tool+' failed with exit code '+code+'.')));
-			});
+            await runBuildProcess(command.tool, command.args, {cwd:appFolder, env:tools.env}, text => this._channel.append(text), this.signal);
 		}
 		this._channel.appendLine('Build completed.');
+        if(!deploy) { return; }
 		try
 		{
 			await DeviceDeployment.uploadAndRun(path.resolve(appFolder, build_json.appFolder+'.oct'), build_json.metadata?.application);
@@ -256,7 +287,7 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 
 	private async doBuildResources(reason:'build' | 'pack' = 'build'):Promise<void>
 	{
-		await ResourceBuilder.build(this.workspace, reason);
+		await ResourceBuilder.build(this.workspace, reason, this.signal, this.output);
 	}
 
 	private doCompileRust(action:string): Promise<void>
