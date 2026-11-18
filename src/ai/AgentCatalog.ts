@@ -1,4 +1,4 @@
-import {readDevkitContent} from './DevkitContent';
+import {readDevkitContent,parseContentJson} from './DevkitContent';
 import {fingerprint} from './ConnectionConfig';
 
 export interface AgentDefinition {id:string; title:string; responsibility:string; requiresSdk:boolean; requiresEdit:boolean;
@@ -16,7 +16,7 @@ export class AgentCatalog
         let bytes:Buffer;
         try { bytes = (await readDevkitContent(this.devkitPath,'agents','catalog.json',256*1024)).bytes; }
         catch(error) { throw new Error('WOWCube Development Kit agents are unavailable. Install or update the agents folder in the selected devkit. '+(error instanceof Error ? error.message : String(error))); }
-        const value = JSON.parse(bytes.toString('utf8')) as AgentDefinitions;
+        const value = parseContentJson(bytes) as AgentDefinitions;
         if(value.schemaVersion !== 1 || !Array.isArray(value.agents)) { throw new Error('Unsupported agent catalog.'); }
         return value;
     }

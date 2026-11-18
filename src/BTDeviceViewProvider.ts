@@ -11,6 +11,7 @@ export class BTDeviceViewProvider implements vscode.WebviewViewProvider
 	private _view?: vscode.WebviewView;
 	private _busy:boolean;
 	private devices:Array<object> = new Array();
+    private pendingProbes = new Set<string>();
 
 	constructor(private readonly _extensionUri: vscode.Uri,)
     {
@@ -167,20 +168,27 @@ export class BTDeviceViewProvider implements vscode.WebviewViewProvider
 
     private async doGetDeviceInfo(mac:string):Promise<void>
     {
-        if(Configuration.isDeviceBusy(mac)) { return; }
+        const key = mac.toLowerCase();
+        if(this.pendingProbes.has(key)) { return; }
+        if(DeviceDiscovery.isRecovering(mac)) { this.setDeviceStatus(mac,0); return; }
+        if(Configuration.isDeviceBusy(mac)) { this.setDeviceStatus(mac,2); return; }
+        this.pendingProbes.add(key);
+        this.setDeviceStatus(mac,0);
         try
         {
             const status = await DeviceDiscovery.probe(mac);
-            this._view?.webview.postMessage({type:'setDeviceStatus',value:{mac,status:status.connected ? 1 : -1}});
+            if(DeviceDiscovery.isRecovering(mac)) { this.setDeviceStatus(mac,0); return; }
+            this.setDeviceStatus(mac,status.connected ? 1 : -1);
             if(status.firmware) { this._view?.webview.postMessage({type:'setDeviceInfo',value:{mac,info:status.firmware}}); }
         }
-        catch { this._view?.webview.postMessage({type:'setDeviceStatus',value:{mac,status:-1}}); }
+        catch { this.setDeviceStatus(mac,DeviceDiscovery.isRecovering(mac) ? 0 : -1); }
+        finally { this.pendingProbes.delete(key); }
     }
 
     /** An MCP scan refreshes visible rows without starting probes or changing selection. */
     public refreshSavedDevices():void
     {
-        this._view?.webview.postMessage({type:'endDiscovery',value:Configuration.getLastDetectedDevices(),
+        this._view?.webview.postMessage({type:'endDiscovery',value:DeviceDiscovery.list().devices,
             selectedMac:Configuration.getCurrentDevice()?.mac,probe:false});
     }
 

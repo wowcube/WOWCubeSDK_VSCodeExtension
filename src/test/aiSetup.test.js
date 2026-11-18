@@ -68,12 +68,12 @@ async function run()
         let saved=state.get('ai.connections');assert.strictEqual(saved.length,1);assert.strictEqual(saved[0].client,'codex');
         assert.strictEqual(saved[0].access,'inspect');
         assert.strictEqual(diagnosticCalls,1,'CONNECT checks readiness after saving');
-        const sidebarStates=[];
-        manager.sidebar={refresh:async()=>sidebarStates.push(await manager.wizardState())};
+        const sidebarStates=[],sidebarRefreshes=[];
+        manager.sidebar={refresh:()=>{const pending=manager.wizardState().then(model=>sidebarStates.push(model));sidebarRefreshes.push(pending);return pending;}};
         const beforeDiagnostics=fs.readFileSync(path.join(project,'.codex/config.toml'),'utf8');
         await panel.receive({type:'refresh',project,client:'codex'});
         assert.strictEqual(diagnosticCalls,2);
-        await new Promise(resolve=>setImmediate(resolve));
+        await Promise.all(sidebarRefreshes);
         assert.ok(sidebarStates.some(model=>model.assistants.find(a=>a.id==='codex').diagnostics),
             'Completed diagnostics must notify the sidebar, not only the open page');
         assert.strictEqual(fs.readFileSync(path.join(project,'.codex/config.toml'),'utf8'),beforeDiagnostics,'Diagnostics must not repair settings');

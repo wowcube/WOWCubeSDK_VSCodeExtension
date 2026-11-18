@@ -2,6 +2,7 @@ const assert = require('assert');
 const path = require('path');
 const fs=require('fs'),os=require('os');
 const {createDevkitAIContent}=require('./aiContentFixture');
+const {parseContentJson}=require('../../out/ai/DevkitContent');
 const {AgentCatalog} = require('../../out/ai/AgentCatalog');
 const {fingerprint}=require('../../out/ai/ConnectionConfig');
 const {AgentWorkflows} = require('../../out/ai/AgentWorkflows');
@@ -87,7 +88,7 @@ async function run() {
     assert.strictEqual((await call('wowcube_list_workflows',{},'other\0codex')).workflows.length,0);
     if(process.env.WOWCUBE_TEST_DEVKIT) {
         const installed=new AgentCatalog(process.env.WOWCUBE_TEST_DEVKIT);
-        const refs=JSON.parse(fs.readFileSync(path.join(process.env.WOWCUBE_TEST_DEVKIT,'knowledge/catalog.json'),'utf8'));
+        const refs=parseContentJson(fs.readFileSync(path.join(process.env.WOWCUBE_TEST_DEVKIT,'knowledge/catalog.json')));
         const real=await installed.load();assert.strictEqual(real.agents.length,9);
         for(const role of real.agents) {
             for(const tool of role.tools) assert.ok(tools.some(item=>item.name===tool),tool);
@@ -96,8 +97,10 @@ async function run() {
     }
     fs.renameSync(path.join(temporary,'agents'),path.join(temporary,'agents.saved'));
     await assert.rejects(catalog.load(),/Development Kit agents are unavailable/);
-    fs.mkdirSync(path.join(temporary,'agents'));fs.symlinkSync(path.join(temporary,'agents.saved/catalog.json'),path.join(temporary,'agents/catalog.json'));
-    await assert.rejects(catalog.load(),/escapes/);
+    const outside=fs.mkdtempSync(path.join(os.tmpdir(),'wowcube-agents-outside-'));
+    fs.cpSync(path.join(temporary,'agents.saved'),outside,{recursive:true});
+    fs.symlinkSync(outside,path.join(temporary,'agents'),'junction');
+    try { await assert.rejects(catalog.load(),/escapes/); } finally {fs.unlinkSync(path.join(temporary,'agents'));fs.rmSync(outside,{recursive:true,force:true});}
     console.log('Agent roles, workflow persistence, ownership, retries, stage order, permissions, evidence and SDK invalidation tests passed.');
     } finally {fs.rmSync(temporary,{recursive:true,force:true});}
 }

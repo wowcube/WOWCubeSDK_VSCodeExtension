@@ -5,7 +5,7 @@ const path=require('path');
 const crypto=require('crypto');
 const Module=require('module');
 const {KnowledgeBase}=require('../../out/ai/KnowledgeBase');
-const {devkitContentPaths}=require('../../out/ai/DevkitContent');
+const {devkitContentPaths,parseContentJson}=require('../../out/ai/DevkitContent');
 const hash=text=>crypto.createHash('sha256').update(text).digest('hex');
 
 async function run()
@@ -75,8 +75,10 @@ async function run()
         assert.strictEqual((await kb.get({},'resources')).available,false,'Changed extension contracts require reference review too');
         await assert.rejects(kb.get({},'../../outside'),/Unknown reference topic/);
         // A source symlink cannot turn a curated reference into an arbitrary file reader.
-        fs.unlinkSync(api);const external=path.join(temporary,'outside.h');write(external,'SDK 0.100 declarations');fs.symlinkSync(external,api);
+        const externalDir=path.join(temporary,'outside'),external=path.join(externalDir,'outside.h');write(external,'SDK 0.100 declarations');write(path.join(externalDir,'oct_api.h'),'SDK 0.100 declarations');
+        const engine=path.dirname(api),savedEngine=engine+'.saved';fs.renameSync(engine,savedEngine);fs.symlinkSync(externalDir,engine,'junction');
         result=await kb.get({},'api');assert.strictEqual(result.available,false);assert.ok(result.sdk.reason.includes('escapes'));
+        fs.unlinkSync(engine);fs.renameSync(savedEngine,engine);
 
         // Devkit content is mandatory, even if a legacy bundled copy is present.
         write(path.join(extension,'knowledge/catalog.json'),JSON.stringify(catalog));
@@ -85,11 +87,12 @@ async function run()
         assert.deepStrictEqual((await kb.list({})).topics,[]);
         assert.strictEqual((await kb.get({},'resources')).available,false);
         fs.renameSync(path.join(devkit,'knowledge.saved'),path.join(devkit,'knowledge'));
-        fs.renameSync(path.join(devkit,'knowledge/resources.md'),path.join(devkit,'knowledge/resources.saved'));
-        fs.symlinkSync(external,path.join(devkit,'knowledge/resources.md'));
+        fs.renameSync(path.join(devkit,'knowledge'),path.join(devkit,'knowledge.original'));
+        fs.cpSync(path.join(devkit,'knowledge.original'),externalDir,{recursive:true});
+        fs.symlinkSync(externalDir,path.join(devkit,'knowledge'),'junction');
         write(path.join(extension,'schema.json'),'{}');
-        assert.ok((await kb.get({},'resources')).reason.includes('escapes'));
-        fs.unlinkSync(path.join(devkit,'knowledge/resources.md'));fs.renameSync(path.join(devkit,'knowledge/resources.saved'),path.join(devkit,'knowledge/resources.md'));
+        assert.strictEqual((await kb.context({})).profileStatus,'knowledge-unavailable');
+        fs.unlinkSync(path.join(devkit,'knowledge'));fs.renameSync(path.join(devkit,'knowledge.original'),path.join(devkit,'knowledge'));
 
         // The SDK snapshot used by knowledge reads never calls setting-repair getters.
         const original=Module._load;const values={'wowsdk.conf.wowsdkpath':devkit,'wowsdk.conf.wowsdkversion':'0.98'};
@@ -106,12 +109,14 @@ async function run()
         if(process.env.WOWCUBE_TEST_DEVKIT)
         {
             const root=path.resolve(__dirname,'../..');
+            const installedCatalog=parseContentJson(fs.readFileSync(path.join(process.env.WOWCUBE_TEST_DEVKIT,'knowledge/catalog.json')));
+            assert.ok(installedCatalog.topics.length>0);
             for(const version of ['0.98','0.100'])
             {
                 const real=new KnowledgeBase(root,{devkitPath:process.env.WOWCUBE_TEST_DEVKIT,version});
                 const simulator=await real.simulator({sdkVersion:version});assert.strictEqual(simulator.protocol,'wowcube-line-v1');assert.ok(simulator.sources.length>=7);assert.ok(simulator.sources.every(source=>source.path.includes(path.join('sdk',version))));
                 const discovery=await real.list({sdkVersion:version});
-                assert.strictEqual(discovery.sdk.profileStatus,'supported');assert.strictEqual(discovery.topics.length,10);
+                assert.strictEqual(discovery.sdk.profileStatus,'supported');assert.deepStrictEqual(discovery.topics.map(topic=>topic.id).sort(),installedCatalog.topics.map(topic=>topic.id).sort());
                 for(const topic of discovery.topics)
                 {
                     const reference=await real.get({sdkVersion:version},topic.id);

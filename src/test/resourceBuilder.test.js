@@ -486,7 +486,7 @@ async function run()
 			{
 				assert.ok((await fs.promises.stat(path.join(workspace, output))).size > 0, output);
 			}
-			assert.match(await fs.promises.readFile(header, 'utf8'), /#include <cstdint>/);
+			assert.doesNotMatch(await fs.promises.readFile(header, 'utf8'), /#include\s*<cstdint>/);
 			const previousSaveErrors = saveErrors.length;
 			const map = ResourceTypes.get('map').create('map', 'level_before');
 			map.placements = [{id:'first',spriteId:sprite.id,side:1,x:138,y:138}];

@@ -9,15 +9,27 @@ export function devkitContentPaths(devkitPath:string, paths:Pick<typeof path,'is
     return {agents:paths.join(devkitPath,'agents'),knowledge:paths.join(devkitPath,'knowledge')};
 }
 
+/** Portable catalog paths accept either separator, never another drive or authority root. */
+export function contentPath(root:string, relative:string, paths:Pick<typeof path,'join'> = path)
+{
+    if(!relative || path.posix.isAbsolute(relative) || path.win32.isAbsolute(relative) ||
+        relative.includes(':') || relative.split(/[\\/]/).some(part => part === '..') || relative.includes('\0'))
+    { throw new Error('Invalid devkit content path.'); }
+    return paths.join(root,...relative.split(/[\\/]/));
+}
+
+/** Windows editors may add a UTF-8 BOM to JSON without changing its definitions. */
+export function parseContentJson(bytes:Buffer):unknown
+{ return JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/,'')); }
+
 /** Read installed devkit content only. No package fallback, directory creation, or setting repair. */
 export async function readDevkitContent(devkitPath:string, folder:'agents'|'knowledge', relative:string, limit:number)
 {
     const roots = devkitContentPaths(devkitPath);
-    if(!relative || path.isAbsolute(relative) || relative.split(/[\\/]/).some(part => part === '..'))
-    { throw new Error('Invalid devkit content path.'); }
+    const requested = contentPath(roots[folder],relative);
     const base = await fs.promises.realpath(devkitPath);
     const contentRoot = await fs.promises.realpath(roots[folder]);
-    const file = await fs.promises.realpath(path.join(contentRoot,relative));
+    const file = await fs.promises.realpath(requested);
     for(const [root,target] of [[base,contentRoot],[contentRoot,file]])
     {
         const difference = path.relative(root,target);

@@ -2,28 +2,28 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import {fingerprint} from './ConnectionConfig';
-import {readDevkitContent} from './DevkitContent';
+import {readDevkitContent,contentPath,parseContentJson} from './DevkitContent';
+import {sha256Lf} from './ReferenceDigest';
 
 export interface SdkSelection {devkitPath:string; version:string | undefined;}
-interface Source {base:'extension' | 'sdk'; path:string; sha256?:string;}
+interface Source {base:'extension' | 'sdk'; path:string; sha256?:string; sha256Lf?:string;}
 interface Profile {sources:Source[]; features:Record<string,boolean>; simulator?:{protocol:string; platforms:string[]; sources:Source[]};}
 interface Variant {file:string; sources:Source[];}
 interface Topic {id:string; title:string; summary:string; scope:'extension' | 'sdk';
     file?:string; sources?:Source[]; variants?:Record<string,Variant>; provenance?:string[];}
 interface Catalog {schemaVersion:1; profiles:Record<string,Profile>; topics:Topic[];}
-interface Citation {authority:'extension' | 'devkit'; path:string; sha256:string;}
+interface Citation {authority:'extension' | 'devkit'; path:string; sha256:string; matchedBy?:'sha256' | 'sha256-lf';}
 
 /** Read-only references. Exact SDK profiles and source fingerprints prevent cross-version advice. */
 export class KnowledgeBase
 {
     constructor(private extensionPath:string, private selection:SdkSelection) {}
 
-    private async read(root:string, relative:string):Promise<{text:string; citation:Citation}>
+    private async read(root:string, relative:string):Promise<{text:string; bytes:Buffer; citation:Citation}>
     {
-        if(!relative || path.isAbsolute(relative) || relative.split(/[\\/]/).some(part => part === '..'))
-        { throw new Error('Invalid reference source path.'); }
+        const requested = contentPath(root,relative);
         const base = await fs.promises.realpath(root);
-        const file = await fs.promises.realpath(path.join(base, relative));
+        const file = await fs.promises.realpath(requested);
         const difference = path.relative(base, file);
         if(difference.startsWith('..'+path.sep) || difference === '..' || path.isAbsolute(difference))
         { throw new Error('Reference source escapes its authority root.'); }
@@ -31,13 +31,13 @@ export class KnowledgeBase
         if(!stat.isFile() || stat.size > 512*1024) { throw new Error('Reference source is missing or too large.'); }
         const bytes = await fs.promises.readFile(file);
         if(bytes.length > 512*1024) { throw new Error('Reference source is too large.'); }
-        return {text:bytes.toString('utf8'), citation:{authority:'extension', path:file,
+        return {text:bytes.toString('utf8'), bytes, citation:{authority:'extension', path:file,
             sha256:crypto.createHash('sha256').update(bytes).digest('hex')}};
     }
 
     private async catalog():Promise<Catalog>
     {
-        const catalog = JSON.parse((await readDevkitContent(this.selection.devkitPath,'knowledge','catalog.json',512*1024)).bytes.toString('utf8')) as Catalog;
+        const catalog = parseContentJson((await readDevkitContent(this.selection.devkitPath,'knowledge','catalog.json',512*1024)).bytes) as Catalog;
         if(catalog.schemaVersion !== 1) { throw new Error('Unsupported knowledge catalog version.'); }
         return catalog;
     }
@@ -57,9 +57,12 @@ export class KnowledgeBase
             const root = source.base === 'extension' ? this.extensionPath : this.sdkRoot();
             if(!root) { throw new Error('Select an installed SDK in the extension.'); }
             const result = await this.read(root, source.path);
-            if((source.base === 'sdk' && !source.sha256) || (source.sha256 && source.sha256 !== result.citation.sha256))
+            const exact = source.sha256 === result.citation.sha256;
+            const textEquivalent = !!source.sha256Lf && /^[a-f0-9]{64}$/.test(source.sha256Lf) && source.sha256Lf === sha256Lf(result.bytes);
+            if((source.base === 'sdk' && !source.sha256) || (source.sha256 && !exact && !textEquivalent))
             { throw new Error('The authority source differs from the reviewed knowledge profile: '+source.path); }
-            return {...result.citation, authority:source.base === 'sdk' ? 'devkit' as const : 'extension' as const};
+            return {...result.citation, matchedBy:exact ? 'sha256' as const : textEquivalent ? 'sha256-lf' as const : undefined,
+                authority:source.base === 'sdk' ? 'devkit' as const : 'extension' as const};
         }));
     }
 

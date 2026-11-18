@@ -36,6 +36,9 @@ async function run()
             assert.ok(list.tools.some(tool => tool.name === 'wowcube_get_project'));
             assert.ok(list.tools.some(tool => tool.name === 'wowcube_apply_resource_changes'));
             assert.strictEqual(list.tools.find(tool=>tool.name==='wowcube_get_reference').annotations.readOnlyHint,true);
+            assert.strictEqual(list.tools.find(tool=>tool.name==='wowcube_get_workflow_history').annotations.readOnlyHint,true);
+            const historyResult=await client.callTool({name:'wowcube_get_workflow_history',arguments:{workflowId:'history-roundtrip',limit:1}});
+            assert.ok(!historyResult.isError);assert.strictEqual(JSON.parse(historyResult.content[0].text).client,name);
             assert.ok(list.tools.some(tool=>tool.name==='wowcube_start_workflow'));
             assert.ok(list.tools.some(tool=>tool.name==='wowcube_get_agent'));
             assert.strictEqual(list.tools.find(tool=>tool.name==='wowcube_inspect_font').annotations.readOnlyHint,true);
@@ -49,7 +52,7 @@ async function run()
             assert.strictEqual(JSON.parse(result.content[0].text).client,name);
             const invalid = await client.callTool({name:'wowcube_build',arguments:{target:'deploy'}});
             assert.strictEqual(invalid.isError,true);
-            assert.strictEqual(calls.length,clients.length*3);
+            assert.strictEqual(calls.length,clients.length*4);
         }
         const connection = await bridge.register(path.join(temporary,'connections'),project,'test');
         const descriptor = JSON.parse(fs.readFileSync(connection.descriptor,'utf8'));

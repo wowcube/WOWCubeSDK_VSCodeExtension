@@ -10,6 +10,7 @@ class BTDeviceViewProvider {
     constructor(_extensionUri) {
         this._extensionUri = _extensionUri;
         this.devices = new Array();
+        this.pendingProbes = new Set();
         this._busy = false;
     }
     async reload() {
@@ -131,23 +132,41 @@ class BTDeviceViewProvider {
 			</html>`;
     }
     async doGetDeviceInfo(mac) {
-        if (Configuration_1.Configuration.isDeviceBusy(mac)) {
+        const key = mac.toLowerCase();
+        if (this.pendingProbes.has(key)) {
             return;
         }
+        if (DeviceDiscovery_1.DeviceDiscovery.isRecovering(mac)) {
+            this.setDeviceStatus(mac, 0);
+            return;
+        }
+        if (Configuration_1.Configuration.isDeviceBusy(mac)) {
+            this.setDeviceStatus(mac, 2);
+            return;
+        }
+        this.pendingProbes.add(key);
+        this.setDeviceStatus(mac, 0);
         try {
             const status = await DeviceDiscovery_1.DeviceDiscovery.probe(mac);
-            this._view?.webview.postMessage({ type: 'setDeviceStatus', value: { mac, status: status.connected ? 1 : -1 } });
+            if (DeviceDiscovery_1.DeviceDiscovery.isRecovering(mac)) {
+                this.setDeviceStatus(mac, 0);
+                return;
+            }
+            this.setDeviceStatus(mac, status.connected ? 1 : -1);
             if (status.firmware) {
                 this._view?.webview.postMessage({ type: 'setDeviceInfo', value: { mac, info: status.firmware } });
             }
         }
         catch {
-            this._view?.webview.postMessage({ type: 'setDeviceStatus', value: { mac, status: -1 } });
+            this.setDeviceStatus(mac, DeviceDiscovery_1.DeviceDiscovery.isRecovering(mac) ? 0 : -1);
+        }
+        finally {
+            this.pendingProbes.delete(key);
         }
     }
     /** An MCP scan refreshes visible rows without starting probes or changing selection. */
     refreshSavedDevices() {
-        this._view?.webview.postMessage({ type: 'endDiscovery', value: Configuration_1.Configuration.getLastDetectedDevices(),
+        this._view?.webview.postMessage({ type: 'endDiscovery', value: DeviceDiscovery_1.DeviceDiscovery.list().devices,
             selectedMac: Configuration_1.Configuration.getCurrentDevice()?.mac, probe: false });
     }
     async doDeviceDiscovery() {

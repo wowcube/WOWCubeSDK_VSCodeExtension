@@ -6,6 +6,7 @@ const path = require("path");
 const crypto = require("crypto");
 const ConnectionConfig_1 = require("./ConnectionConfig");
 const DevkitContent_1 = require("./DevkitContent");
+const ReferenceDigest_1 = require("./ReferenceDigest");
 /** Read-only references. Exact SDK profiles and source fingerprints prevent cross-version advice. */
 class KnowledgeBase {
     constructor(extensionPath, selection) {
@@ -13,11 +14,9 @@ class KnowledgeBase {
         this.selection = selection;
     }
     async read(root, relative) {
-        if (!relative || path.isAbsolute(relative) || relative.split(/[\\/]/).some(part => part === '..')) {
-            throw new Error('Invalid reference source path.');
-        }
+        const requested = (0, DevkitContent_1.contentPath)(root, relative);
         const base = await fs.promises.realpath(root);
-        const file = await fs.promises.realpath(path.join(base, relative));
+        const file = await fs.promises.realpath(requested);
         const difference = path.relative(base, file);
         if (difference.startsWith('..' + path.sep) || difference === '..' || path.isAbsolute(difference)) {
             throw new Error('Reference source escapes its authority root.');
@@ -30,11 +29,11 @@ class KnowledgeBase {
         if (bytes.length > 512 * 1024) {
             throw new Error('Reference source is too large.');
         }
-        return { text: bytes.toString('utf8'), citation: { authority: 'extension', path: file,
+        return { text: bytes.toString('utf8'), bytes, citation: { authority: 'extension', path: file,
                 sha256: crypto.createHash('sha256').update(bytes).digest('hex') } };
     }
     async catalog() {
-        const catalog = JSON.parse((await (0, DevkitContent_1.readDevkitContent)(this.selection.devkitPath, 'knowledge', 'catalog.json', 512 * 1024)).bytes.toString('utf8'));
+        const catalog = (0, DevkitContent_1.parseContentJson)((await (0, DevkitContent_1.readDevkitContent)(this.selection.devkitPath, 'knowledge', 'catalog.json', 512 * 1024)).bytes);
         if (catalog.schemaVersion !== 1) {
             throw new Error('Unsupported knowledge catalog version.');
         }
@@ -55,10 +54,13 @@ class KnowledgeBase {
                 throw new Error('Select an installed SDK in the extension.');
             }
             const result = await this.read(root, source.path);
-            if ((source.base === 'sdk' && !source.sha256) || (source.sha256 && source.sha256 !== result.citation.sha256)) {
+            const exact = source.sha256 === result.citation.sha256;
+            const textEquivalent = !!source.sha256Lf && /^[a-f0-9]{64}$/.test(source.sha256Lf) && source.sha256Lf === (0, ReferenceDigest_1.sha256Lf)(result.bytes);
+            if ((source.base === 'sdk' && !source.sha256) || (source.sha256 && !exact && !textEquivalent)) {
                 throw new Error('The authority source differs from the reviewed knowledge profile: ' + source.path);
             }
-            return { ...result.citation, authority: source.base === 'sdk' ? 'devkit' : 'extension' };
+            return { ...result.citation, matchedBy: exact ? 'sha256' : textEquivalent ? 'sha256-lf' : undefined,
+                authority: source.base === 'sdk' ? 'devkit' : 'extension' };
         }));
     }
     async resolve(catalog, manifest) {

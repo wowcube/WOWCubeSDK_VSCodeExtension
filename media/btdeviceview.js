@@ -12,7 +12,7 @@ class BtItem
         //this.i_el = i_el;
         this.selected = false;
         this.item = item;
-        this.status = 0;
+        this.status = 2;
         this.info = "";
 
         try
@@ -97,7 +97,7 @@ class BtList
         this.selectedDevice = null;
     }
 
-    addDevice(dev, probe = true)
+    addDevice(dev, probe = true, previousStatus)
     {
         var n = this.items.length;
 
@@ -140,7 +140,10 @@ class BtList
         this.el.appendChild(li);
 
         var item = new BtItem(n,li,d3,dev);
-        item.setStatus(0);
+        // A row is not connecting until the host starts a real status probe.
+        // MCP refreshes do not probe; retain only completed observations by MAC.
+        const observedStatus = dev.connectionStatus === 'connected' ? 1 : dev.connectionStatus === 'disconnected' ? -1 : previousStatus;
+        item.setStatus(dev.connectionStatus === 'connecting' ? 0 : observedStatus === 1 || observedStatus === -1 ? observedStatus : 2);
 
         this.items.push(item);       
 
@@ -254,10 +257,11 @@ class BtList
                         // Replace cached rows; retain an explicit selection and avoid implicit probes for MCP refreshes.
                         try
                         {
+                        const previous = new Map(devices.items.map(item => [item.item.mac.toLowerCase(), item.status]));
                         devices.clearDevices();
                         for(var i=0;i<message.value.length;i++)
                             {
-                                devices.addDevice(message.value[i], message.probe !== false);
+                                devices.addDevice(message.value[i], message.probe !== false, previous.get(message.value[i].mac.toLowerCase()));
                             }
 
                             if(message.selectedMac)

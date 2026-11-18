@@ -25,7 +25,7 @@ class AgentWorkflows {
         const sdk = await deps.sdk(), sdkHash = (0, ConnectionConfig_1.fingerprint)(sdk), definitionHash = (0, ConnectionConfig_1.fingerprint)(catalog);
         if (name === 'wowcube_list_workflows') {
             return { workflows: await Promise.all(runs.map(async (run) => ({ id: run.id, goal: run.goal, kind: run.kind, version: run.version,
-                    ...await this.status(run, sdkHash, definitionHash, deps), updatedAt: run.updatedAt }))), limitations: catalog.limitations };
+                    ...await this.status(run, sdkHash, definitionHash, deps), history: this.historySummary(run), updatedAt: run.updatedAt }))), limitations: catalog.limitations };
         }
         if (name === 'wowcube_start_workflow') {
             const hash = (0, ConnectionConfig_1.fingerprint)({ goal: args.goal, kind: args.kind });
@@ -54,6 +54,15 @@ class AgentWorkflows {
         if (name === 'wowcube_get_workflow') {
             return this.view(run, catalog, sdkHash, definitionHash, deps);
         }
+        if (name === 'wowcube_get_workflow_history') {
+            const entries = (run.history || []).filter(entry => args.beforeVersion === undefined || entry.workflowVersion < args.beforeVersion)
+                .slice().reverse();
+            const page = entries.slice(0, args.limit ?? 1);
+            return { workflowId: run.id, version: run.version, history: this.historySummary(run), entries: page,
+                nextBeforeVersion: entries.length > page.length ? page[page.length - 1].workflowVersion : undefined,
+                historical: true, usableAsCurrentApproval: false,
+                scope: 'Recorded past reports and hashes, not revalidated files, retained operation artifacts or current stage approval.' };
+        }
         if (args.version !== run.version) {
             throw new Error('Workflow revision changed. Read wowcube_get_workflow before retrying.');
         }
@@ -69,6 +78,7 @@ class AgentWorkflows {
             if (index > 0 && run.stages.slice(0, index).some(stage => stage.report?.verdict !== 'passed')) {
                 throw new Error('Reopen the first incomplete stage or an earlier completed stage.');
             }
+            this.archive(run, changed ? 'workflow-replanned' : 'stage-reopened', args.stageId, args.reason, changed ? run.stages : run.stages.slice(index));
             if (changed) {
                 run.stages = catalog.workflows[run.kind].map(id => ({ id }));
                 run.sdk = sdk;
@@ -161,6 +171,7 @@ class AgentWorkflows {
             if (report.verdict === 'passed' && definition.id === 'verifier' && run.kind !== 'review' && !report.evidence.some(item => item.kind === 'operation' && item.target === 'simulator-verification')) {
                 throw new Error('Verification also requires a successful selected-devkit simulator verification after implementation. Review its captures and report behavior not checked.');
             }
+            this.archive(run, 'report-replaced', args.stageId, 'A new report superseded the previous result for this stage.', [run.stages[index]]);
             run.stages[index].report = report;
         }
         else {
@@ -170,6 +181,21 @@ class AgentWorkflows {
         run.updatedAt = new Date().toISOString();
         await this.state.update(key, runs);
         return this.view(run, catalog, sdkHash, definitionHash, deps);
+    }
+    archive(run, cause, stageId, reason, stages) {
+        const reports = stages.filter(stage => stage.report);
+        if (!reports.length) {
+            return;
+        }
+        const entry = { workflowVersion: run.version, archivedAt: new Date().toISOString(), cause, stageId, reason,
+            sdk: run.sdk, sdkFingerprint: run.sdkFingerprint, definitionFingerprint: run.definitionFingerprint, stages: reports };
+        // Preserve exact old reports/evidence before any stage, SDK or definition is replaced.
+        (run.history || (run.history = [])).push(JSON.parse(JSON.stringify(entry)));
+    }
+    historySummary(run) {
+        const entries = run.history || [];
+        return { entries: entries.length, reports: entries.reduce((count, entry) => count + entry.stages.length, 0),
+            lastArchivedAt: entries[entries.length - 1]?.archivedAt, tool: 'wowcube_get_workflow_history' };
     }
     async status(run, sdkHash, definitionHash, deps) {
         const needsRecheck = [];
@@ -218,9 +244,10 @@ class AgentWorkflows {
             nextStage: next?.id, needsRecheck };
     }
     async view(run, catalog, sdkHash, definitionHash, deps) {
-        return { ...run, ...await this.status(run, sdkHash, definitionHash, deps), execution: 'connected-assistant', limitations: catalog.limitations,
+        const { history, ...current } = run;
+        return { ...current, history: this.historySummary(run), ...await this.status(run, sdkHash, definitionHash, deps), execution: 'connected-assistant', limitations: catalog.limitations,
             verificationScope: run.kind === 'review' ? 'Source review only; no build or runtime success is implied.' : 'Source review, device package build and selected-devkit simulator runtime/captures. Visual and gameplay coverage is limited to reported checks; hardware deployment remains unverified.',
-            nextAction: 'Read the current role with wowcube_get_agent, perform its work, then report evidence. For changes-requested/blocked, fix the cause and retry or reopen an earlier stage. Use wowcube_get_workflow after a lost response.',
+            nextAction: 'Read the current role with wowcube_get_agent, perform its work, then report evidence. For changes-requested/blocked, fix the cause and retry or reopen an earlier stage. Use wowcube_get_workflow after a lost response. Read previous reports through wowcube_get_workflow_history; history is context, never current approval.',
             evidenceTrust: 'File hashes and owned successful operations are checked. Summaries, findings, completeness of file lists, and review independence are assistant-reported. Native assistant tools follow their own permissions.' };
     }
 }

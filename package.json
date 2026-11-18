@@ -3,7 +3,7 @@
   "displayName": "WOWCube SDK Extension",
   "description": "Develop Cubeapp applications for WOWCube device with WOWCube Development Kit",
   "icon": "media/icon.png",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "publisher": "cubios-inc",
   "engines": {
     "vscode": "^1.101.0"
@@ -338,7 +338,7 @@
     "test:device-deployment": "npm run compile && node src/test/deviceDeployment.test.js",
     "test:cmake-cache": "npm run compile && node src/test/cmakeBuildCache.test.js",
     "test:project-settings": "npm run compile && node src/test/projectMetrics.test.js",
-    "test:ai": "npm run compile && node src/test/aiConnections.test.js && node src/test/aiKnowledge.test.js && node src/test/aiDiagnostics.test.js && node src/test/aiDetection.test.js && node src/test/aiSetup.test.js && node src/test/aiMcp.test.js && node src/test/aiProjectTools.test.js && node src/test/aiBuilds.test.js && node src/test/aiDevices.test.js && node src/test/deviceDiscovery.test.js && node src/test/deviceDeployment.test.js && node src/test/aiAgents.test.js && node src/test/aiFontEvidence.test.js && node src/test/aiSimulator.test.js"
+    "test:ai": "npm run compile && node src/test/aiConnections.test.js && node src/test/aiKnowledge.test.js && node src/test/aiPortability.test.js && node src/test/aiDiagnostics.test.js && node src/test/aiDetection.test.js && node src/test/aiSetup.test.js && node src/test/aiMcp.test.js && node src/test/aiProjectTools.test.js && node src/test/aiBuilds.test.js && node src/test/aiDevices.test.js && node src/test/deviceDiscovery.test.js && node src/test/btDeviceStatus.test.js && node src/test/deviceDeployment.test.js && node src/test/aiAgents.test.js && node src/test/aiWorkflowHistory.test.js && node src/test/aiFontEvidence.test.js && node src/test/aiSimulator.test.js"
   },
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",

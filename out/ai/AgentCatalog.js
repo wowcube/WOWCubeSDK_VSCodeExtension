@@ -17,7 +17,7 @@ class AgentCatalog {
         catch (error) {
             throw new Error('WOWCube Development Kit agents are unavailable. Install or update the agents folder in the selected devkit. ' + (error instanceof Error ? error.message : String(error)));
         }
-        const value = JSON.parse(bytes.toString('utf8'));
+        const value = (0, DevkitContent_1.parseContentJson)(bytes);
         if (value.schemaVersion !== 1 || !Array.isArray(value.agents)) {
             throw new Error('Unsupported agent catalog.');
         }
