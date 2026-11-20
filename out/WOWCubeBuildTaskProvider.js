@@ -13,6 +13,7 @@ const Script_1 = require("./Script");
 const ResourceBuilder_1 = require("./ResourceBuilder");
 const DeviceDeployment_1 = require("./DeviceDeployment");
 const BuildPrerequisites_1 = require("./BuildPrerequisites");
+const WindowsSimulatorBuilder_1 = require("./WindowsSimulatorBuilder");
 class WOWCubeBuildTaskProvider {
     constructor(workspaceRoot) {
         this.workspaceRoot = workspaceRoot;
@@ -140,9 +141,16 @@ class WOWCubeBuildTaskTerminal {
         const build_json = JSON.parse(fs.readFileSync(path.join(this.workspace, 'wowcubeapp-build.json'), 'utf-8'));
         const appFolder = path.resolve(this.workspace, build_json.appFolder);
         this._channel.appendLine('Building simulator...');
+        if (Configuration_1.Configuration.isWindows()) {
+            if (!tools.vsDevCmd) {
+                throw new Error('Visual Studio C++ environment was not selected.');
+            }
+            await (0, WindowsSimulatorBuilder_1.buildWindowsSimulator)(sdkpath, appFolder, tools.vsDevCmd, tools.env, text => this._channel.append(text));
+            return;
+        }
         await new Promise((resolve, reject) => {
             const options = { cwd: appFolder, env: tools.env, windowsHide: true };
-            const proc = Configuration_1.Configuration.isWindows() ? cp.exec('"' + buildScript + '"', options) : cp.spawn('/bin/bash', [buildScript, appFolder], options);
+            const proc = cp.spawn('/bin/bash', [buildScript, appFolder], options);
             proc.stdout?.on('data', data => this._channel.append(data.toString()));
             proc.stderr?.on('data', data => this._channel.append(data.toString()));
             proc.on('error', reject);

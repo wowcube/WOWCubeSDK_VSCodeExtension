@@ -35,6 +35,7 @@ class BuildPrerequisites {
         const windows = platform === 'win32';
         const delimiter = windows ? ';' : ':';
         const env = { ...process.env };
+        let vsDevCmd;
         const environment = (name) => env[windows ? Object.keys(env).find(key => key.toLowerCase() === name.toLowerCase()) || name : name];
         const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') || 'PATH';
         if (windows) {
@@ -157,10 +158,11 @@ class BuildPrerequisites {
         else if (windows) {
             try {
                 const vswhere = path.join(environment('ProgramFiles(x86)') || environment('ProgramFiles') || '', 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-                const installation = await BuildPrerequisites.execute(vswhere, ['-latest', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'], env);
+                const installation = await BuildPrerequisites.execute(vswhere, ['-latest', '-products', '*', '-requires', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64', '-property', 'installationPath'], env);
                 if (!installation || !await BuildPrerequisites.file(path.join(installation, 'Common7', 'Tools', 'VsDevCmd.bat'))) {
                     throw new Error('C++ build tools not found');
                 }
+                vsDevCmd = path.join(installation, 'Common7', 'Tools', 'VsDevCmd.bat');
                 const kits = (await Promise.all(programFiles.map(folder => BuildPrerequisites.directories(path.join(folder, 'Windows Kits', '10', 'Include'))))).flat();
                 if (!(await Promise.all(kits.map(folder => BuildPrerequisites.file(path.join(folder, 'um', 'Windows.h'))))).some(Boolean)) {
                     throw new Error('Windows SDK not found');
@@ -170,7 +172,7 @@ class BuildPrerequisites {
                 issues.push('Visual Studio C++ Build Tools and the Windows SDK are required for simulator builds. Install the Desktop development with C++ workload.');
             }
         }
-        return { cmake, env, issues };
+        return { cmake, vsDevCmd, env, issues };
     }
     static async require(target) {
         Output_1.Output.channel().appendLine('[build-tools] Checking ' + target + ' build prerequisites...');

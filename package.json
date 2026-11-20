@@ -158,7 +158,7 @@
         {
           "id": "WOWCubeSDK.wizardView",
           "name": "Cubeapp Project Wizard",
-          "icon": "media/dep.svg",
+          "icon": "media/wow.svg",
           "type": "webview"
         },
         {
