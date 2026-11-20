@@ -8,3 +8,7 @@ vsc-extension-quickstart.md
 **/.eslintrc.json
 **/*.map
 **/*.ts
+
+# AI content is distributed with the WOWCube Development Kit.
+agents/**
+knowledge/**

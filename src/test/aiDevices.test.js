@@ -1,0 +1,64 @@
+const assert=require('assert'),fs=require('fs'),path=require('path'),os=require('os'),crypto=require('crypto'),Module=require('module');
+const {validateTool,tools:catalog}=require('../../out/ai/ToolCatalog');
+const project=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'wowcube-ai-devices-'))),storage=path.join(project,'storage');fs.mkdirSync(path.join(project,'app','src'),{recursive:true});
+const manifest=path.join(project,'wowcubeapp-build.json'),source=path.join(project,'app','src','app.h'),pkg=path.join(project,'app','app.oct');
+fs.writeFileSync(manifest,JSON.stringify({appFolder:'app',sdkVersion:'0.100',metadata:{application:{guid1:'1',guid2:'0'}}}));fs.writeFileSync(source,'original');
+let recoveryStatus='connected',recoveryCalls=0,statusReady=false,editable=true,uploads=0,scans=0,refreshes=0,selection={devkitPath:'/kit',version:'0.100'};
+const mac='aa:bb:cc:dd:ee:ff',uri=fsPath=>({scheme:'file',fsPath});
+const vscode={Uri:{file:uri},workspace:{isTrusted:true,workspaceFolders:[{uri:uri(project)}],textDocuments:[]},window:{showWarningMessage:()=>{throw Error('Upload must not open a VS Code dialog');}}};
+const original=Module._load;
+Module._load=function(name,parent,isMain){
+ if(name==='vscode')return vscode;
+ if(name==='../Configuration')return {Configuration:{getSDKSelection:()=>selection}};
+ if(name==='../DeviceDiscovery')return {DeviceDiscovery:{list:()=>({devices:[{name:'Test cube',mac,connectionStatus:statusReady?'connected':'unknown'}],selectedDevice:null}),scan:async()=>{scans++;statusReady=false;return [{name:'Test cube',mac}]},refreshStatuses:async callback=>{callback?.(mac,0);await new Promise(r=>setImmediate(r));statusReady=true;callback?.(mac,1);},waitForConnection:async(_mac,options)=>{recoveryCalls++;options.status?.(_mac,0);options.output?.('Recovering automatically\n');await new Promise(r=>setImmediate(r));options.status?.(_mac,recoveryStatus==='connected'?1:-1);return {status:recoveryStatus,attempts:2,elapsedMs:10};}}};
+ if(name==='../DeviceDeployment')return {DeviceDeployment:{upload:async(target,snapshot,application,options)=>{assert.strictEqual(target,mac);assert.notStrictEqual(snapshot,pkg);assert.strictEqual(fs.readFileSync(snapshot,'utf8'),'package');assert.ok(options.signal);await options.guard();uploads++;options.output('loader success\n');}}};
+ if(name==='../Providers')return {Providers:{btdevices:{refreshSavedDevices:()=>refreshes++,setDeviceStatus:()=>{}}}};
+ if(name==='../WOWCubeBuildTaskProvider')return {WOWCubeBuildTaskProvider:{buildForAgent:async()=>fs.writeFileSync(pkg,'package')}};
+ if(name==='../ResourceStudioProvider')return {ResourceStudioProvider:class {}};
+ if(name==='../BuildPrerequisites')return {};
+ return original.call(this,name,parent,isMain);
+};
+const {ProjectTools}=require('../../out/ai/ProjectTools');Module._load=original;
+const connection={project,client:'claude'},tools=new ProjectTools({globalStorageUri:uri(storage),workspaceState:{}},()=>editable,()=>{});
+tools.manifest=async()=>JSON.parse(fs.readFileSync(manifest,'utf8'));
+tools.simulatorInputs=async()=>[{path:'app/src/app.h',hash:crypto.createHash('sha256').update(fs.readFileSync(source)).digest('hex')}];
+let seq=0;
+const call=(name,args={})=>tools.execute(connection,name,args);
+async function complete(op){for(let i=0;i<100;i++){const o=tools.operations.get(project+'\0claude',op.id);if(o.status!=='running'&&o.status!=='cancelling')return o;await new Promise(r=>setTimeout(r,5));}throw Error('operation timed out');}
+async function build(){const op=await complete(await call('wowcube_build',{target:'device',requestId:'build-'+seq++}));assert.strictEqual(op.status,'succeeded',op.error);return op;}
+const prepare=(built,args={})=>call('wowcube_upload_package',{buildOperationId:built.id,deviceMac:mac,requestId:'prepare-'+seq++,...args});
+const confirmedArgs=(preview,args={})=>({buildOperationId:preview.buildOperationId,deviceMac:preview.device.mac,launch:preview.launchRequested,confirmationId:preview.confirmationId,userConfirmed:true,requestId:'confirmed-'+seq++,...args});
+const confirm=(preview,args={})=>call('wowcube_upload_package',confirmedArgs(preview,args));
+(async()=>{try{
+ assert.throws(()=>validateTool('wowcube_upload_package',{buildOperationId:'x',deviceMac:'bad',requestId:'a'}),/Invalid/);
+ assert.throws(()=>validateTool('wowcube_upload_package',{buildOperationId:'x',deviceMac:mac,requestId:'a',userConfirmed:false}),/Invalid/);
+ assert.strictEqual(catalog.find(t=>t.name==='wowcube_upload_package').annotations.readOnlyHint,false);
+ editable=false;await call('wowcube_list_devices');const scan=await complete(await call('wowcube_scan_devices',{requestId:'scan'}));assert.strictEqual(scan.status,'succeeded');assert.strictEqual(scan.result.devices[0].connectionStatus,'connected');assert.strictEqual(scans,1);assert.strictEqual(refreshes,1);
+ await assert.rejects(prepare({id:'fake'}),/inspection access/);editable=true;
+ vscode.workspace.textDocuments=[{uri:uri(source),isDirty:true}];
+ const dirty=await complete(await call('wowcube_build',{target:'device',requestId:'dirty'}));assert.strictEqual(dirty.status,'failed');vscode.workspace.textDocuments=[];
+ const built=await build();assert.strictEqual(built.result.sha256,crypto.createHash('sha256').update('package').digest('hex'));
+ const declined=await prepare(built);assert.strictEqual(declined.status,'awaiting-user-confirmation');assert.strictEqual(declined.uploaded,false);assert.ok(declined.question.includes(mac));assert.strictEqual(uploads,0,'Prepare or declining in chat must send nothing');
+ await assert.rejects(confirm(declined,{userConfirmed:undefined}),/confirmation/);
+ await assert.rejects(prepare(built,{userConfirmed:true}),/Prepare the upload first/);
+ const args=confirmedArgs(declined,{requestId:'same'});
+ const [first,duplicate]=await Promise.all([call('wowcube_upload_package',args),call('wowcube_upload_package',args)]);assert.strictEqual(first.id,duplicate.id);
+ const success=await complete(first);assert.strictEqual(success.status,'succeeded',success.error);assert.strictEqual(success.result.uploaded,true);assert.strictEqual(success.result.confirmationSource,'assistant-conversation');assert.strictEqual(success.result.connectionVerification.status,'connected');assert.strictEqual(recoveryCalls,1);assert.strictEqual(success.result.launchCommandSent,false);assert.strictEqual(uploads,1);
+ assert.deepStrictEqual(fs.readdirSync(path.join(storage,'device-uploads')),[],'Private snapshot cleaned');
+ await assert.rejects(confirm(declined),/confirmation/,'A new request cannot replay a consumed confirmation');
+ await assert.rejects(call('wowcube_upload_package',{...args,launch:true}),/different arguments/);
+ const launchMismatch=await prepare(built);await assert.rejects(confirm(launchMismatch,{launch:true}),/confirmation/);
+ await assert.rejects(tools.execute({...connection,client:'codex'},'wowcube_upload_package',confirmedArgs(launchMismatch)),/not found/);
+ const expired=await prepare(built);tools.uploadConfirmations.get(expired.confirmationId).expiresAt=Date.now()-1;await assert.rejects(confirm(expired),/expired/);
+ const stale=await prepare(built);fs.writeFileSync(pkg,'tampered');await assert.rejects(confirm(stale),/Package changed/);fs.writeFileSync(pkg,'package');
+ fs.writeFileSync(source,'changed');await assert.rejects(confirm(stale),/inputs changed/);fs.writeFileSync(source,'original');
+ selection={...selection,version:'0.98'};await assert.rejects(confirm(stale),/SDK selection/);selection={...selection,version:'0.100'};
+ vscode.workspace.textDocuments=[{uri:uri(source),isDirty:true}];await assert.rejects(confirm(stale),/Save project/);vscode.workspace.textDocuments=[];
+ editable=false;await assert.rejects(confirm(stale),/inspection access/);editable=true;
+ vscode.workspace.workspaceFolders=[];await assert.rejects(confirm(stale),/no longer open/);vscode.workspace.workspaceFolders=[{uri:uri(project)}];
+ // Transfer success must survive a connection-verification timeout; never upload twice.
+ recoveryStatus='timed-out';const unverifiedPreview=await prepare(built),unverified=await complete(await confirm(unverifiedPreview));
+ assert.strictEqual(unverified.status,'succeeded');assert.strictEqual(unverified.result.uploaded,true);assert.strictEqual(unverified.result.connectionVerification.status,'timed-out');assert.strictEqual(uploads,2);recoveryStatus='connected';
+ const cancelled=await prepare(built),pending=await confirm(cancelled);await call('wowcube_cancel_operation',{operationId:pending.id});assert.strictEqual((await complete(pending)).status,'cancelled');assert.strictEqual(uploads,2);
+ console.log('MCP devices passed: chat preparation/no transfer, explicit approval, no VS Code popup, ownership, expiration, action binding, single-use/retry deduplication, stale package/source/SDK, access/workspace revocation and cancellation.');
+}finally{tools.dispose();fs.rmSync(project,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

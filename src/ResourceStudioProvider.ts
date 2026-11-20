@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import {ResourceEdits} from './ResourceEdits';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { getNonce } from './getNonce';
@@ -34,7 +35,6 @@ export class ResourceStudioProvider implements vscode.CustomTextEditorProvider
 	}
 
 	private pendingSources:Map<string,string> = new Map<string,string>();
-	private editQueues:Map<string,Promise<void>> = new Map<string,Promise<void>>();
 	private sourceSelections:Map<string,(source:string) => void> = new Map<string,(source:string) => void>();
 
 	constructor(private readonly context:vscode.ExtensionContext)
@@ -128,7 +128,7 @@ export class ResourceStudioProvider implements vscode.CustomTextEditorProvider
 		const flushRequests = new Map<string,(error?:string) => void>();
 		const flushEdits = async ():Promise<void> =>
 		{
-			await this.editQueues.get(document.uri.toString());
+			await ResourceEdits.flush(document.uri);
 			if(disposed || !panel.visible) { return; }
 			await new Promise<void>((resolve, reject) =>
 			{
@@ -279,11 +279,11 @@ export class ResourceStudioProvider implements vscode.CustomTextEditorProvider
 							await updateWebview();
 							break;
 						case 'flushedEdits':
-							await this.editQueues.get(document.uri.toString());
+							await ResourceEdits.flush(document.uri);
 							flushRequests.get(message.requestId)?.(typeof message.error === 'string' ? message.error : undefined);
 							break;
 						case 'save':
-							await this.editQueues.get(document.uri.toString());
+							await ResourceEdits.flush(document.uri);
 							if(!await document.save())
 							{
 								throw new Error('Unable to save the resource bundle.');
@@ -569,45 +569,7 @@ export class ResourceStudioProvider implements vscode.CustomTextEditorProvider
 
 	private async edit(document:vscode.TextDocument, version:number, change:(bundle:ResourceBundle) => void | boolean | Promise<void | boolean>):Promise<void>
 	{
-		const key = document.uri.toString();
-		const previous = this.editQueues.get(key) || Promise.resolve();
-		const current = previous.catch(() => {}).then(async () =>
-		{
-			if(document.version !== version)
-			{
-				throw new Error('The bundle changed in another editor. Review the refreshed values and try again.');
-			}
-			const bundle = ResourceBundles.parse(document.getText());
-			const previousAliases = SpriteSequences.aliasErrors(bundle);
-			if(await change(bundle) === false) { return; }
-			if(document.version !== version)
-			{
-				throw new Error('The bundle changed while generating the palette. Review the refreshed values and try again.');
-			}
-			const errors = [...ResourceBundles.validate(bundle), ...SpriteSequences.aliasErrors(bundle).filter(error => !previousAliases.includes(error))];
-			if(errors.length)
-			{
-				throw new Error(errors.join('\n'));
-			}
-			const edit = new vscode.WorkspaceEdit();
-			edit.replace(document.uri, new vscode.Range(0, 0, document.lineCount, 0), JSON.stringify(bundle, null, 2)+'\n');
-			if(!await vscode.workspace.applyEdit(edit))
-			{
-				throw new Error('Unable to update the resource bundle.');
-			}
-		});
-		this.editQueues.set(key, current);
-		try
-		{
-			await current;
-		}
-		finally
-		{
-			if(this.editQueues.get(key) === current)
-			{
-				this.editQueues.delete(key);
-			}
-		}
+		await ResourceEdits.apply(document, version, change);
 	}
 
 	private async generatePalette(projectUri:vscode.Uri, bundle:ResourceBundle, palette:PaletteResource, size:number):Promise<void>
@@ -658,7 +620,7 @@ export class ResourceStudioProvider implements vscode.CustomTextEditorProvider
 		}
 	}
 
-	private async validateSpriteSource(projectUri:vscode.Uri, source:unknown):Promise<{width:number; height:number}>
+	public async validateSpriteSource(projectUri:vscode.Uri, source:unknown):Promise<{width:number; height:number}>
 	{
 		if(!isResourcePath(source) || !/\.png$/i.test(source)) { throw new Error('V-006: Choose a project-relative PNG source file.'); }
 		let bytes:Buffer;

@@ -18,6 +18,7 @@ const WOWCubeProjectProvider_1 = require("./WOWCubeProjectProvider");
 const ExternalToolsPanel_1 = require("./ExternalToolsPanel");
 const ResourceStudioProvider_1 = require("./ResourceStudioProvider");
 const ResourceBuilder_1 = require("./ResourceBuilder");
+const AIConnections_1 = require("./ai/AIConnections");
 const Configuration_1 = require("./Configuration");
 const Providers_1 = require("./Providers");
 const fs = require("fs");
@@ -32,6 +33,7 @@ async function activate(context) {
     await Configuration_1.Configuration.init();
     Configuration_1.Configuration.context = context;
     ResourceBuilder_1.ResourceBuilder.register(context);
+    AIConnections_1.AIConnections.register(context);
     //initialize providers
     Providers_1.Providers.init(context.extensionUri);
     //register build task

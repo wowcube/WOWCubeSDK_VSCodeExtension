@@ -3,10 +3,10 @@
   "displayName": "WOWCube SDK Extension",
   "description": "Develop Cubeapp applications for WOWCube device with WOWCube Development Kit",
   "icon": "media/icon.png",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "publisher": "cubios-inc",
   "engines": {
-    "vscode": "^1.64.0"
+    "vscode": "^1.101.0"
   },
   "repository": {
     "type": "git",
@@ -33,7 +33,12 @@
     "onCommand:WOWCubeSDK.openResourceStudio",
     "onDebugResolve:wowcube-simulator",
     "onDebugResolve:cppvsdbg",
-    "onDebugResolve:lldb-dap"
+    "onDebugResolve:lldb-dap",
+    "onView:WOWCubeSDK.aiView",
+    "onCommand:WOWCubeSDK.setupAI",
+    "onCommand:WOWCubeSDK.checkAIProject",
+    "onCommand:WOWCubeSDK.manageAI",
+    "onCommand:WOWCubeSDK.refreshAI"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -100,7 +105,9 @@
           },
           "wowsdk.buildTools.paths": {
             "type": "array",
-            "items": { "type": "string" },
+            "items": {
+              "type": "string"
+            },
             "default": [],
             "scope": "machine",
             "description": "Additional directories containing CMake, Ninja, ARM GNU tools or SDL3. Checked before PATH; used only by WOWCube builds."
@@ -159,6 +166,11 @@
           "id": "WOWCubeSDK.wizardView",
           "name": "Cubeapp Project Wizard",
           "icon": "media/wow.svg",
+          "type": "webview"
+        },
+        {
+          "id": "WOWCubeSDK.aiView",
+          "name": "AI Assistance",
           "type": "webview"
         },
         {
@@ -226,6 +238,26 @@
         "command": "WOWCubeSDK.openResourceStudio",
         "category": "WOWCube SDK",
         "title": "Open Resource Studio"
+      },
+      {
+        "command": "WOWCubeSDK.setupAI",
+        "category": "WOWCube SDK",
+        "title": "Set up AI assistance"
+      },
+      {
+        "command": "WOWCubeSDK.checkAIProject",
+        "category": "WOWCube SDK",
+        "title": "Check my WOWCube project with AI"
+      },
+      {
+        "command": "WOWCubeSDK.manageAI",
+        "category": "WOWCube SDK",
+        "title": "Manage AI connection"
+      },
+      {
+        "command": "WOWCubeSDK.refreshAI",
+        "category": "WOWCube SDK",
+        "title": "Refresh AI connections"
       }
     ],
     "menus": {
@@ -234,6 +266,13 @@
           "command": "WOWCubeSDK.openResourceStudio",
           "when": "resourceScheme == file",
           "group": "navigation@20"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "WOWCubeSDK.refreshAI",
+          "when": "view == WOWCubeSDK.aiView",
+          "group": "navigation"
         }
       ]
     },
@@ -293,9 +332,13 @@
     "pretest": "npm run compile && npm run lint",
     "lint": "eslint src --ext ts",
     "test": "node ./out/test/runTest.js",
-    "test:resources": "npm run compile && node src/test/buildPrerequisites.test.js && mocha --ui tdd out/test/suite/resourceBundle.test.js && node src/test/paletteBuilder.test.js && node src/test/resourceStudioProvider.test.js && node src/test/resourceStudioWebview.test.js && node src/test/resourceBuilder.test.js && node src/test/map.test.js && node src/test/sequence.test.js && node src/test/font.test.js && node src/test/sound.test.js",
-    "test:simulator-debug": "npm run compile && node src/test/simulatorDebug.test.js",
-    "test:device-deployment": "npm run compile && node src/test/deviceDeployment.test.js"
+    "test:simulator-formats": "npm run compile && node src/test/simulatorRawFormats.test.js",
+    "test:resources": "npm run compile && node src/test/buildPrerequisites.test.js && node src/test/rawFormats.test.js && mocha --ui tdd out/test/suite/resourceBundle.test.js && node src/test/paletteBuilder.test.js && node src/test/resourceStudioProvider.test.js && node src/test/resourceStudioWebview.test.js && node src/test/resourceBuilder.test.js && node src/test/map.test.js && node src/test/sequence.test.js && node src/test/font.test.js && node src/test/sound.test.js",
+    "test:simulator-debug": "npm run compile && node src/test/simulatorDebug.test.js && node src/test/simulatorDebugAdapter.test.js",
+    "test:device-deployment": "npm run compile && node src/test/deviceDeployment.test.js",
+    "test:cmake-cache": "npm run compile && node src/test/cmakeBuildCache.test.js",
+    "test:project-settings": "npm run compile && node src/test/projectMetrics.test.js",
+    "test:ai": "npm run compile && node src/test/aiConnections.test.js && node src/test/aiKnowledge.test.js && node src/test/aiPortability.test.js && node src/test/aiDiagnostics.test.js && node src/test/aiDetection.test.js && node src/test/aiSetup.test.js && node src/test/aiMcp.test.js && node src/test/aiProjectTools.test.js && node src/test/aiBuilds.test.js && node src/test/aiDevices.test.js && node src/test/deviceDiscovery.test.js && node src/test/btDeviceStatus.test.js && node src/test/deviceDeployment.test.js && node src/test/aiAgents.test.js && node src/test/aiWorkflowHistory.test.js && node src/test/aiFontEvidence.test.js && node src/test/aiSimulator.test.js"
   },
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",
@@ -314,16 +357,18 @@
     "typescript": "^5.7.3"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/lunr": "^2.3.7",
     "adm-zip": "^0.5.12",
     "chmodr": "^1.2.0",
     "form-data": "^4.0.0",
     "lunr": "^2.3.9",
     "markdown-it": "^12.3.2",
+    "mpg123-decoder": "1.0.3",
     "progress-stream": "^2.0.0",
     "regedit": "^5.0.0",
     "request": "^2.88.2",
-    "unzipper": "^0.10.11",
-    "mpg123-decoder": "1.0.3"
+    "smol-toml": "^1.9.1",
+    "unzipper": "^0.10.11"
   }
 }

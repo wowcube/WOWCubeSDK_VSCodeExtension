@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { SimulatorDebugAdapter } from './SimulatorDebugAdapter';
 
 /** Resolves the portable WOWCube launch entry into the installed native debugger. */
 export class WOWCubeSimulatorDebugProvider implements vscode.DebugConfigurationProvider
@@ -36,7 +37,7 @@ export class WOWCubeSimulatorDebugProvider implements vscode.DebugConfigurationP
     public static createLaunchFile(): object
     {
         return {
-            version: '2.0.0',
+            version: '0.2.0',
             configurations: [
                 this.createLaunchConfiguration(),
                 {name: 'Build and Run on selected device', type: 'node', request: 'attach', timeout: 1,
@@ -54,11 +55,14 @@ export class WOWCubeSimulatorDebugProvider implements vscode.DebugConfigurationP
         return {
             macos: {
                 type: 'lldb-dap', program, cwd: bin, args: [], stopOnEntry: false,
-                disableASLR: false, enableAutoVariableSummaries: false
+                disableASLR: false, enableAutoVariableSummaries: false,
+                env:{
+                    WOWCUBE_SIM_METRICS: '0'
+                }
             },
             windows: {
                 type: 'cppvsdbg', program: program+'.exe', cwd: bin, args: [],
-                stopAtEntry: false, environment: [], console: 'integratedTerminal'
+                stopAtEntry: false, environment: [{name: 'WOWCUBE_SIM_METRICS', value: '0'}], console: 'integratedTerminal',
             }
         };
     }
@@ -89,8 +93,8 @@ export class WOWCubeSimulatorDebugProvider implements vscode.DebugConfigurationP
         }
     }
 
-    public resolveDebugConfiguration(folder: vscode.WorkspaceFolder | undefined,
-        config: vscode.DebugConfiguration): vscode.DebugConfiguration | undefined
+    public async resolveDebugConfiguration(folder: vscode.WorkspaceFolder | undefined,
+        config: vscode.DebugConfiguration): Promise<vscode.DebugConfiguration | undefined>
     {
         if (config.type !== WOWCubeSimulatorDebugProvider.type && !WOWCubeSimulatorDebugProvider.isLegacyConfiguration(config))
         {
@@ -183,6 +187,11 @@ export class WOWCubeSimulatorDebugProvider implements vscode.DebugConfigurationP
                 {
                     delete resolved.console;
                 }
+            }
+            if (platform === 'darwin')
+            {
+                const adapter = await SimulatorDebugAdapter.resolve(folder, resolved);
+                if (adapter) { resolved.debugAdapterExecutable = adapter; }
             }
             // The executable can be absent here: preLaunchTask builds it after resolution.
             return resolved;

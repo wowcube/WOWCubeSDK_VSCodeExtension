@@ -3,13 +3,14 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.BTDeviceViewProvider = void 0;
 const vscode = require("vscode");
 const getNonce_1 = require("./getNonce");
-const cp = require("child_process");
 const Configuration_1 = require("./Configuration");
+const DeviceDiscovery_1 = require("./DeviceDiscovery");
 const DeviceDetailsPanel_1 = require("./DeviceDetailsPanel");
 class BTDeviceViewProvider {
     constructor(_extensionUri) {
         this._extensionUri = _extensionUri;
         this.devices = new Array();
+        this.pendingProbes = new Set();
         this._busy = false;
     }
     async reload() {
@@ -131,94 +132,54 @@ class BTDeviceViewProvider {
 			</html>`;
     }
     async doGetDeviceInfo(mac) {
-        return new Promise((resolve) => {
-            var out = new Array();
-            var err = false;
-            var info = "";
-            var utilspath = Configuration_1.Configuration.getUtilsPath();
-            var command = '"' + utilspath + Configuration_1.Configuration.getLoader() + '"';
-            command += " ci -f -a ";
-            command += mac;
-            Configuration_1.Configuration.setDeviceBusy(mac, true);
-            var child = cp.exec(command, { cwd: "" }, (error, stdout, stderr) => {
-                Configuration_1.Configuration.setDeviceBusy(mac, false);
-                if (child.exitCode === 0) {
-                    out.forEach(line => {
-                        line = line.replace('\n', '');
-                        if (line.indexOf('Error:') !== -1) {
-                            err = true;
-                        }
-                        if (line.indexOf('Firmware:') !== -1) {
-                            info = line;
-                        }
-                    });
-                }
-                else {
-                    err = true;
-                }
-                if (err) {
-                    this._view?.webview.postMessage({ type: 'setDeviceStatus', value: { mac: mac, status: -1 } });
-                }
-                else {
-                    this._view?.webview.postMessage({ type: 'setDeviceStatus', value: { mac: mac, status: 1 } });
-                    if (info.length > 0) {
-                        this._view?.webview.postMessage({ type: 'setDeviceInfo', value: { mac: mac, info: info } });
-                    }
-                }
-                resolve();
-            });
-            child?.stdout?.on('data', function (data) {
-                out.push(data);
-            });
-            child?.stderr?.on('data', function (data) {
-                out.push(data);
-            });
-        });
+        const key = mac.toLowerCase();
+        if (this.pendingProbes.has(key)) {
+            return;
+        }
+        if (DeviceDiscovery_1.DeviceDiscovery.isRecovering(mac)) {
+            this.setDeviceStatus(mac, 0);
+            return;
+        }
+        if (Configuration_1.Configuration.isDeviceBusy(mac)) {
+            this.setDeviceStatus(mac, 2);
+            return;
+        }
+        this.pendingProbes.add(key);
+        this.setDeviceStatus(mac, 0);
+        try {
+            const status = await DeviceDiscovery_1.DeviceDiscovery.probe(mac);
+            if (DeviceDiscovery_1.DeviceDiscovery.isRecovering(mac)) {
+                this.setDeviceStatus(mac, 0);
+                return;
+            }
+            this.setDeviceStatus(mac, status.connected ? 1 : -1);
+            if (status.firmware) {
+                this._view?.webview.postMessage({ type: 'setDeviceInfo', value: { mac, info: status.firmware } });
+            }
+        }
+        catch {
+            this.setDeviceStatus(mac, DeviceDiscovery_1.DeviceDiscovery.isRecovering(mac) ? 0 : -1);
+        }
+        finally {
+            this.pendingProbes.delete(key);
+        }
+    }
+    /** An MCP scan refreshes visible rows without starting probes or changing selection. */
+    refreshSavedDevices() {
+        this._view?.webview.postMessage({ type: 'endDiscovery', value: DeviceDiscovery_1.DeviceDiscovery.list().devices,
+            selectedMac: Configuration_1.Configuration.getCurrentDevice()?.mac, probe: false });
     }
     async doDeviceDiscovery() {
-        return new Promise((resolve) => {
-            var out = new Array();
-            var utilspath = Configuration_1.Configuration.getUtilsPath();
-            var command = '"' + utilspath + Configuration_1.Configuration.getLoader() + '"';
-            command += " dd";
-            this.devices = [];
-            if (Configuration_1.Configuration.isAnyDeviceBusy() === true) {
-                vscode.window.showWarningMessage("At least one device from the list is busy, please wait till current operation is completed to scan for new devices.");
-                this._view?.webview.postMessage({ type: 'endDiscovery', value: this.devices });
-                this._busy = false;
-                resolve();
-            }
-            var child = cp.exec(command, { cwd: "" }, (error, stdout, stderr) => {
-                if (child.exitCode === 0) {
-                    out.forEach(line => {
-                        var l = line.split('\n');
-                        l.forEach(sline => {
-                            sline = sline.replace('\n', '');
-                            sline = sline.replace('\r', '');
-                            var i_n = sline.indexOf('Name:');
-                            var i_m = sline.indexOf('Mac:');
-                            if (i_n === 0 && i_m !== -1) {
-                                var deviceName = sline.substr(5, i_m - 5 - 1);
-                                var deviceMac = sline.substr(i_m + 4);
-                                this.devices.push({ name: deviceName, mac: deviceMac });
-                            }
-                        });
-                    });
-                    Configuration_1.Configuration.setLastDetectedDevices(this.devices);
-                }
-                else {
-                }
-                this._view?.webview.postMessage({ type: 'endDiscovery', value: this.devices });
-                this._busy = false;
-                resolve();
-            });
-            child?.stdout?.on('data', function (data) {
-                out.push(data);
-            });
-            child?.stderr?.on('data', function (data) {
-                out.push(data);
-            });
-        });
+        try {
+            this.devices = await DeviceDiscovery_1.DeviceDiscovery.scan();
+        }
+        catch (error) {
+            vscode.window.showWarningMessage(error instanceof Error ? error.message : String(error));
+        }
+        finally {
+            this._view?.webview.postMessage({ type: 'endDiscovery', value: Configuration_1.Configuration.getLastDetectedDevices(), selectedMac: Configuration_1.Configuration.getCurrentDevice()?.mac });
+            this._busy = false;
+        }
     }
 }
 exports.BTDeviceViewProvider = BTDeviceViewProvider;

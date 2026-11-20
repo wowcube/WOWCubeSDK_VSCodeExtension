@@ -30,22 +30,17 @@ class Configuration {
         }
     }
     static setDeviceBusy(mac, busy) {
-        Configuration._busyDevices.set(mac, busy);
+        Configuration._busyDevices.set(mac.toLowerCase(), busy);
     }
     static isDeviceBusy(mac) {
-        var b = Configuration._busyDevices.get(mac);
+        var b = Configuration._busyDevices.get(mac.toLowerCase());
         if (typeof (b) === 'undefined') {
             return false;
         }
         return b;
     }
     static isAnyDeviceBusy() {
-        Configuration._busyDevices.forEach((value, key, map) => {
-            if (value === true) {
-                return true;
-            }
-        });
-        return false;
+        return [...Configuration._busyDevices.values()].some(value => value);
     }
     static setCurrentDevice(device) {
         try {
@@ -72,12 +67,8 @@ class Configuration {
         }
         return obj;
     }
-    static setLastDetectedDevices(devices) {
-        try {
-            const d = JSON.stringify(devices);
-            Configuration.setString('wowsdk.conf.detecteddevices', d);
-        }
-        catch (e) { }
+    static async setLastDetectedDevices(devices) {
+        await vscode.workspace.getConfiguration().update('wowsdk.conf.detecteddevices', JSON.stringify(devices), vscode.ConfigurationTarget.Global);
     }
     static getLastDetectedDevices() {
         var devices = new Array();
@@ -310,6 +301,18 @@ class Configuration {
             }
         }
         return path;
+    }
+    /** Snapshot the SDK selector without repairing settings or silently selecting a newer SDK. */
+    static getSDKSelection() {
+        let devkitPath = Configuration._lastSetSDKPath ?? Configuration.getString('wowsdk.conf.wowsdkpath');
+        if (!devkitPath && os.platform() === 'darwin') {
+            const installed = path.join(os.homedir(), 'WOWCube Development Kit');
+            if (fs.existsSync(installed)) {
+                devkitPath = installed;
+            }
+        }
+        const version = Configuration._lastSetSDKVersion ?? Configuration.getString('wowsdk.conf.wowsdkversion');
+        return { devkitPath: devkitPath || '', version: version || undefined };
     }
     static getVersions() {
         return Configuration._detectedSDKVersions;

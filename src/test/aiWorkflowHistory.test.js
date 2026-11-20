@@ -1,0 +1,62 @@
+const assert=require('assert');
+const {AgentWorkflows}=require('../../out/ai/AgentWorkflows');
+const {fingerprint}=require('../../out/ai/ConnectionConfig');
+const {tools,validateTool}=require('../../out/ai/ToolCatalog');
+async function run(){
+ const store=new Map();let writes=0;
+ const state={get:(k,f)=>store.get(k)||f,update:async(k,v)=>{writes++;store.set(k,JSON.parse(JSON.stringify(v)));}};
+ let workflows=new AgentWorkflows(state),sdk={supported:true,selectedVersion:'0.98'};
+ const definitions={schemaVersion:1,version:'old',limitations:[],workflows:{review:['requirements-reviewer','sdk-reviewer','verifier']},agents:[
+  {id:'requirements-reviewer',requiresEdit:false,requiresSdk:false},{id:'sdk-reviewer',requiresEdit:false,requiresSdk:true},{id:'verifier',requiresEdit:false,requiresSdk:false}]};
+ const deps={catalog:{load:async()=>definitions},sdk:async()=>sdk,canEdit:()=>false,fileHash:async p=>{if(p!=='src/app.h')throw Error('Invalid file');return 'original-file-hash';},operation:()=>{throw Error('No retained operations');}};
+ const owner='project\0claude',call=(name,args,who=owner)=>workflows.execute(who,name,validateTool(name,args),deps);
+ assert.equal(tools.find(t=>t.name==='wowcube_get_workflow_history').annotations.readOnlyHint,true);
+ for(const extra of [{limit:0},{limit:6},{beforeVersion:0},{beforeVersion:1.5},{unknown:true}])assert.throws(()=>validateTool('wowcube_get_workflow_history',{workflowId:'id',...extra}));
+ let current=await call('wowcube_start_workflow',{goal:'Preserve existing reviewed code',kind:'review',requestId:'history-test'});
+ const id=current.id;
+ const history=args=>call('wowcube_get_workflow_history',{workflowId:id,...args});
+ assert.equal((await history()).entries.length,0);assert.equal(current.history.reports,0);
+ const report=async patch=>{current=await call('wowcube_report_workflow_stage',{workflowId:id,version:current.version,stageId:current.nextStage,verdict:'passed',summary:'Original '+current.nextStage,findings:[{severity:'minor',message:'Recorded limitation'}],reviewMode:'self',evidence:[{kind:'file',value:'src/app.h'},{kind:'note',value:'Keep this completed work'}],...patch});};
+ for(let i=0;i<3;i++)await report();
+ const original=JSON.parse(JSON.stringify(current));assert.equal(current.status,'completed-with-limitations');
+ const reopen=stageId=>call('wowcube_reopen_workflow',{workflowId:id,version:current.version,stageId,reason:'Recheck without rewriting code'});
+ current=await reopen('sdk-reviewer');
+ let h=await history();assert.equal(h.entries.length,1);assert.equal(h.entries[0].workflowVersion,original.version);assert.equal(h.entries[0].cause,'stage-reopened');
+ assert.deepStrictEqual(h.entries[0].stages,original.stages.slice(1));assert.equal(h.usableAsCurrentApproval,false);
+ assert.deepStrictEqual(current.stages[0],original.stages[0]);assert(!current.stages[1].report);assert.equal(current.nextStage,'sdk-reviewer');
+ // Read history even if old files/operations are unavailable; it never asserts current validity.
+ const fileHash=deps.fileHash;deps.fileHash=async()=>{throw Error('Historical file removed');};assert.deepStrictEqual((await history()).entries,h.entries);deps.fileHash=fileHash;
+ for(const other of ['project\0codex','other\0claude'])await assert.rejects(call('wowcube_get_workflow_history',{workflowId:id},other),/not found/);
+ const readWrites=writes;await history();await call('wowcube_list_workflows',{});assert.equal(writes,readWrites);
+ await report({summary:'Fresh SDK review'});await report({summary:'Fresh verification'});
+ const beforeReplan=JSON.parse(JSON.stringify(current));const oldFingerprint=fingerprint(definitions);
+ sdk={supported:true,selectedVersion:'0.100'};definitions.version='new';definitions.workflows.review=['requirements-reviewer','verifier'];
+ await assert.rejects(reopen('sdk-reviewer'),/first stage/);assert.equal((await history()).history.entries,1);
+ current=await reopen('requirements-reviewer');h=await history();
+ assert.equal(h.entries[0].cause,'workflow-replanned');assert.equal(h.entries[0].sdk.selectedVersion,'0.98');assert.equal(h.entries[0].definitionFingerprint,oldFingerprint);
+ assert.deepStrictEqual(h.entries[0].stages,beforeReplan.stages);assert(h.entries[0].stages.some(s=>s.id==='sdk-reviewer'),'Removed roles must remain in history');
+ assert.deepStrictEqual(current.stages.map(s=>s.id),['requirements-reviewer','verifier']);assert(current.stages.every(s=>!s.report));
+ assert.equal(current.sdk.selectedVersion,'0.100');assert.equal(current.history.reports,5);
+ await report({verdict:'changes-requested',summary:'Prior review finding',evidence:[]});
+ const oldReport=JSON.parse(JSON.stringify(current.stages[0]));
+ await assert.rejects(report({evidence:[]}),/evidence/);assert.equal((await history()).history.entries,2);
+ await report({summary:'Resolved finding; work retained'});h=await history();
+ assert.equal(h.entries[0].cause,'report-replaced');assert.deepStrictEqual(h.entries[0].stages,[oldReport]);
+ // Concurrent/retried stale mutations cannot duplicate archives or lose reports.
+ const revision=current.version;const results=await Promise.allSettled([reopen('requirements-reviewer'),reopen('requirements-reviewer')]);
+ assert.equal(results.filter(x=>x.status==='fulfilled').length,1);current=results.find(x=>x.status==='fulfilled').value;
+ assert.equal((await history()).history.entries,4);
+ await assert.rejects(call('wowcube_reopen_workflow',{workflowId:id,version:revision,stageId:'requirements-reviewer',reason:'stale retry'}),/revision/);
+ const pages=[];let cursor;
+ do{const page=await history({limit:1,...cursor&&{beforeVersion:cursor}});pages.push(...page.entries);cursor=page.nextBeforeVersion;}while(cursor);
+ assert.equal(pages.length,4);assert(pages.every((e,i)=>!i||e.workflowVersion<pages[i-1].workflowVersion));
+ assert.deepStrictEqual(pages[3].stages,original.stages.slice(1));
+ assert.equal((await history({beforeVersion:1})).entries.length,0);
+ const captured=await history({limit:5});captured.entries[0].stages[0].report.summary='caller mutation';
+ assert.notEqual((await history()).entries[0].stages[0].report.summary,'caller mutation');
+ workflows=new AgentWorkflows(state);
+ assert.deepStrictEqual((await history({limit:5})).entries,pages);
+ assert.equal((await call('wowcube_get_workflow',{workflowId:id})).status,'in-progress','Archived passes must never approve the new run');
+ console.log('Workflow history passed: legacy runs, partial reopen, SDK/role replan with removed stages, exact reports/hashes, report replacement, failed/stale/concurrent writes, pagination, ownership, read-only lookup and restart persistence.');
+}
+run().catch(error=>{console.error(error);process.exitCode=1;});

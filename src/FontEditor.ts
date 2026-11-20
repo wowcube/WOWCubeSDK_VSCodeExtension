@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import * as crypto from 'crypto';
-import { BitmapFont, parseBitmapFont } from './BitmapFont';
+import { BitmapFont, parseBitmapFont, parseBitmapFontWithAtlas } from './BitmapFont';
 import { FontResource } from './FontResource';
 import { ResourceBundle, ResourceBundles, ResourceTypes, PaletteResource, isResourcePath } from './ResourceBundle';
 import * as ResourceValidation from '../media/resourcevalidation';
@@ -11,9 +11,8 @@ export class FontEditor
 	public static async read(project:vscode.Uri, resource:FontResource):Promise<BitmapFont>
 	{
 		if(!isResourcePath(resource.source) || !isResourcePath(resource.atlas)) { throw new Error('Font files must be inside the project.'); }
-		const font = parseBitmapFont(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(project, resource.source)));
-		const png = Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(project, resource.atlas)));
-		if(png.length < 33 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a' || png.toString('ascii', 12, 16) !== 'IHDR' || png.readUInt32BE(16) !== font.width || png.readUInt32BE(20) !== font.height) { throw new Error('The PNG atlas must match the font dimensions ('+font.width+' × '+font.height+').'); }
+        const font = parseBitmapFontWithAtlas(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(project, resource.source)),
+            await vscode.workspace.fs.readFile(vscode.Uri.joinPath(project, resource.atlas)));
 		font.referencedAtlas = path.posix.normalize(path.posix.join(path.posix.dirname(resource.source), font.page.replace(/\\/g, '/')));
 		return font;
 	}
