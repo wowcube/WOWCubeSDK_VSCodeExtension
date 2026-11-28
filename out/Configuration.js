@@ -216,9 +216,39 @@ class Configuration {
         }
         return folder;
     }
+    static windowsInstalledDevkitPath(folder) {
+        if (!folder || !path.isAbsolute(folder) || !fs.existsSync(path.join(folder, 'sdk', 'globals'))) {
+            return '';
+        }
+        return path.resolve(folder).replace(/\\/g, '/') + '/';
+    }
+    static windowsDevkitPath(configured) {
+        const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+        return this.windowsInstalledDevkitPath(configured) ||
+            this.windowsInstalledDevkitPath(this._windowsRegistrySDKPath) ||
+            this.windowsInstalledDevkitPath(path.join(os.homedir(), 'WOWCube Development Kit')) ||
+            this.windowsInstalledDevkitPath(path.join(programFiles, 'WOWCube Development Kit')) ||
+            configured || '';
+    }
     static async getWOWSDKPathAsync() {
         var path = Configuration.getString('wowsdk.conf.wowsdkpath');
         var p = os.platform();
+        if (p === 'win32') {
+            const configured = this._lastSetSDKPath ?? path;
+            const valid = this.windowsInstalledDevkitPath(configured);
+            if (valid) {
+                return valid;
+            }
+            const regedit = require('regedit');
+            const registryKey = 'HKCU\\SOFTWARE\\WOWCube Development Kit';
+            this._windowsRegistrySDKPath = await new Promise(resolve => {
+                regedit.list(registryKey, (err, result) => {
+                    const value = err ? undefined : result?.[registryKey]?.values?.['']?.value;
+                    resolve(typeof value === 'string' ? value : '');
+                });
+            });
+            return this.getWOWSDKPath();
+        }
         if (typeof (path) === 'undefined' || path.length === 0) {
             //try to find the SDK
             switch (p) {
@@ -231,28 +261,6 @@ class Configuration {
                         path = os.homedir() + "/WOWCube Development Kit/"; //default path
                         this.setWOWSDKPath(path);
                         //}
-                    }
-                    break;
-                case 'win32': //windows
-                    {
-                        var regedit = require('regedit');
-                        var done = false;
-                        path = "C:\\Program Files\\WOWCube Development Kit\\"; //default path
-                        regedit.list('HKCU\\SOFTWARE\\WOWCube Development Kit', (err, result) => {
-                            if (err === null) {
-                                var key = result['HKCU\\SOFTWARE\\WOWCube Development Kit'];
-                                if (key.exists) {
-                                    //the value doesn't have a name, hence '' 
-                                    var p = key.values[''].value;
-                                    path = p.replace(/\\/g, '/') + '/';
-                                }
-                            }
-                            this.setWOWSDKPath(path);
-                            done = true;
-                        });
-                        while (!done) {
-                            await Configuration.sleep(100);
-                        }
                     }
                     break;
                 case 'linux':
@@ -275,6 +283,9 @@ class Configuration {
             path = Configuration.getString('wowsdk.conf.wowsdkpath');
         }
         var p = os.platform();
+        if (p === 'win32') {
+            return this.windowsDevkitPath(path);
+        }
         if (typeof (path) === 'undefined' || path.length === 0) {
             //try to find the SDK
             switch (p) {
@@ -284,11 +295,6 @@ class Configuration {
                             path = os.homedir() + "/WOWCube Development Kit/";
                             this.setWOWSDKPath(path);
                         }
-                    }
-                    break;
-                case 'win32': //windows
-                    {
-                        path = "/";
                     }
                     break;
                 case 'linux':
@@ -305,6 +311,9 @@ class Configuration {
     /** Snapshot the SDK selector without repairing settings or silently selecting a newer SDK. */
     static getSDKSelection() {
         let devkitPath = Configuration._lastSetSDKPath ?? Configuration.getString('wowsdk.conf.wowsdkpath');
+        if (os.platform() === 'win32') {
+            devkitPath = this.windowsDevkitPath(devkitPath);
+        }
         if (!devkitPath && os.platform() === 'darwin') {
             const installed = path.join(os.homedir(), 'WOWCube Development Kit');
             if (fs.existsSync(installed)) {
@@ -788,6 +797,7 @@ exports.Configuration = Configuration;
 Configuration._currentDevice = null;
 Configuration._lastSetSDKPath = null;
 Configuration._lastSetSDKVersion = null;
+Configuration._windowsRegistrySDKPath = '';
 Configuration._busyDevices = new Map();
 Configuration._detectedSDKVersions = new Array();
 Configuration._autoCheckForUpdates = null;

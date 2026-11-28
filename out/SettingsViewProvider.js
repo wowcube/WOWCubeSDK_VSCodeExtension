@@ -270,23 +270,19 @@ class SettingsViewProvider {
     async doUpdate() {
         return new Promise((resolve, reject) => {
             var out = new Array();
-            var err = false;
-            var utilspath = Configuration_1.Configuration.getUtilsPath();
-            var command = '"' + utilspath + Configuration_1.Configuration.getUpdater().ui + '"';
-            var wdkPath = Configuration_1.Configuration.getWOWSDKContainingFolder();
+            const updater = Configuration_1.Configuration.getUtilsPath() + Configuration_1.Configuration.getUpdater().ui;
+            const windows = os.platform() === 'win32';
+            const wdkPath = windows ? Configuration_1.Configuration.getWOWSDKPath() : Configuration_1.Configuration.getWOWSDKContainingFolder();
             var globals = Configuration_1.Configuration.getWDKGlobals();
             if (globals === null) {
                 this._channel.appendLine('Failed to complete the update, WOWCube Development Kit global parameters can not be read\r\n');
                 this.closeEmitter.fire(0);
                 resolve();
+                return;
             }
             var currVersion = globals.currentVersion;
             var endpoint = globals.updateEndpoint;
-            command += " check -cr " + currVersion + " -chu -tf \"" + wdkPath + "\" -de " + endpoint;
-            var child = cp.exec(command, { cwd: "" }, (error, stdout, stderr) => {
-                if (error) {
-                    //reject({ error, stdout, stderr });
-                }
+            const onExit = (_error, stdout, stderr) => {
                 if (stderr && stderr.length > 0) {
                     out.push(stderr);
                 }
@@ -306,7 +302,10 @@ class SettingsViewProvider {
                     this.closeEmitter.fire(0);
                     resolve();
                 }
-            });
+            };
+            const child = windows
+                ? cp.execFile(updater, ["check", "-cr", currVersion, "-chu", "-tf", wdkPath, "-de", endpoint], onExit)
+                : cp.exec('"' + updater + '" check -cr ' + currVersion + ' -chu -tf "' + wdkPath + '" -de ' + endpoint, { cwd: "" }, onExit);
         });
     }
     validateSDKPath(path) {

@@ -366,12 +366,10 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider
 		return new Promise<void>((resolve,reject) => 
         {
 			var out:Array<string> = new Array();
-			var err:boolean = false;
 
-			var utilspath = Configuration.getUtilsPath();
-			var command = '"'+utilspath+Configuration.getUpdater().ui+'"';
-
-			var wdkPath = Configuration.getWOWSDKContainingFolder();
+			const updater = Configuration.getUtilsPath() + Configuration.getUpdater().ui;
+			const windows = os.platform() === 'win32';
+			const wdkPath = windows ? Configuration.getWOWSDKPath() : Configuration.getWOWSDKContainingFolder();
 			var globals = Configuration.getWDKGlobals();
 
 			if(globals===null)
@@ -379,18 +377,13 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider
 				this._channel.appendLine('Failed to complete the update, WOWCube Development Kit global parameters can not be read\r\n');
 				this.closeEmitter.fire(0);
 				resolve();
+				return;
 			}
 			var currVersion = globals.currentVersion;
 			var endpoint = globals.updateEndpoint;
 
-			command+=" check -cr "+currVersion+" -chu -tf \""+wdkPath+"\" -de "+endpoint;
-
-			var child:cp.ChildProcess = cp.exec(command, { cwd: "" }, (error, stdout, stderr) => 
+			const onExit = (_error: Error | null, stdout: string, stderr: string) =>
 			{
-				if (error) 
-				{
-					//reject({ error, stdout, stderr });
-				}
 				if (stderr && stderr.length > 0) 
 				{
 					out.push(stderr);
@@ -419,7 +412,12 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider
 
 					resolve();
 				}
-			});	
+			};
+
+			const child = windows
+				? cp.execFile(updater, ["check", "-cr", currVersion, "-chu", "-tf", wdkPath, "-de", endpoint], onExit)
+				: cp.exec('"'+updater+'" check -cr '+currVersion+' -chu -tf "'+wdkPath+'" -de '+endpoint,
+					{ cwd: "" }, onExit);
 		});
 	}
 

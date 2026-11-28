@@ -40,21 +40,13 @@ body {
 	margin: 0 auto;
 }
 
-.open-wizard-button
-{
-	display: block;
-	max-width: 300px;
-	border: none;
-	margin: 0 auto;
-}
-
+.open-wizard-button,
 .share-adhoc-button
 {
 	display: block;
 	max-width: 300px;
 	border: none;
 	margin: 0 auto;
-	opacity: 0.5;
 }
 
 .bt-scan-button
