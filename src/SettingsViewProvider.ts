@@ -369,7 +369,7 @@ export class SettingsViewProvider implements vscode.WebviewViewProvider
 
 			const updater = Configuration.getUtilsPath() + Configuration.getUpdater().ui;
 			const windows = os.platform() === 'win32';
-			const wdkPath = windows ? Configuration.getWOWSDKPath() : Configuration.getWOWSDKContainingFolder();
+			const wdkPath = Configuration.getWOWSDKPath();
 			var globals = Configuration.getWDKGlobals();
 
 			if(globals===null)

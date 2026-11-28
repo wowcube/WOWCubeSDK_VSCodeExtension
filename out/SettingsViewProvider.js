@@ -272,7 +272,7 @@ class SettingsViewProvider {
             var out = new Array();
             const updater = Configuration_1.Configuration.getUtilsPath() + Configuration_1.Configuration.getUpdater().ui;
             const windows = os.platform() === 'win32';
-            const wdkPath = windows ? Configuration_1.Configuration.getWOWSDKPath() : Configuration_1.Configuration.getWOWSDKContainingFolder();
+            const wdkPath = Configuration_1.Configuration.getWOWSDKPath();
             var globals = Configuration_1.Configuration.getWDKGlobals();
             if (globals === null) {
                 this._channel.appendLine('Failed to complete the update, WOWCube Development Kit global parameters can not be read\r\n');
