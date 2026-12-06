@@ -6,6 +6,8 @@ const getNonce_1 = require("./getNonce");
 const os = require("os");
 const fs = require("fs");
 const cp = require("child_process");
+const path = require("path");
+const WindowsSdkLocks_1 = require("./WindowsSdkLocks");
 const Configuration_1 = require("./Configuration");
 const Output_1 = require("./Output");
 const Providers_1 = require("./Providers");
@@ -267,6 +269,91 @@ class SettingsViewProvider {
             });
         });
     }
+    async doWindowsUpdate(updater, sdkRoot, version, endpoint) {
+        let staging;
+        let ownsStaging = false;
+        let launching = false;
+        try {
+            const profile = await fs.promises.realpath(os.homedir());
+            const target = await fs.promises.realpath(sdkRoot);
+            const directory = path.join(profile, '.wowcube-sdk-updater');
+            const relative = path.relative(target, directory);
+            if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep)))
+                throw new Error('The updater staging folder in your user profile must be outside the SDK folder');
+            staging = directory;
+            // Reserving one directory on disk also prevents duplicate launches from other VS Code windows.
+            await fs.promises.mkdir(staging);
+            ownsStaging = true;
+            while (true) {
+                let owners;
+                try {
+                    owners = await (0, WindowsSdkLocks_1.findWindowsSdkLockOwners)(target);
+                }
+                catch (error) {
+                    this._channel.appendLine('Could not check which apps are using the SDK. ' + error.message);
+                    break;
+                }
+                if (!owners.length)
+                    break;
+                const appNames = [...new Set(owners.map(owner => owner.Name))].join('\n');
+                const diagnostics = owners.map(owner => owner.Name + ' (PID ' + owner.Pid + ')').join('\n');
+                this._channel.appendLine('Apps using the SDK:\n' + diagnostics);
+                const closed = { title: 'I have closed them' };
+                const choice = await vscode.window.showWarningMessage('A new version of the WOWCube Development Kit is available. ' +
+                    'The apps listed below are blocking the update. Please close them to continue.', { modal: true, detail: appNames }, closed, { title: 'Cancel', isCloseAffordance: true });
+                if (choice !== closed)
+                    return;
+            }
+            const installedTools = path.dirname(updater);
+            const required = ['libcrypto-1_1-x64.dll', 'libssl-1_1-x64.dll'];
+            const runtimeNames = ['mfc140u.dll', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
+            const bundledRuntimes = (await fs.promises.readdir(installedTools))
+                .filter(name => runtimeNames.includes(name.toLowerCase()));
+            for (const file of [path.basename(updater), ...required, ...bundledRuntimes])
+                await fs.promises.copyFile(path.join(installedTools, file), path.join(staging, file));
+            const stagedUpdater = path.join(staging, path.basename(updater));
+            launching = true;
+            await new Promise((resolve, reject) => {
+                cp.execFile(stagedUpdater, ['check', '-cr', version, '-chu', '--targetfolder', target, '-de', endpoint], { cwd: directory }, (error, stdout, stderr) => {
+                    if (error) {
+                        if (stdout)
+                            this._channel.appendLine(stdout);
+                        if (stderr)
+                            this._channel.appendLine(stderr);
+                        reject(error);
+                    }
+                    else
+                        resolve();
+                });
+            });
+        }
+        catch (error) {
+            const failure = error;
+            let message;
+            if (!ownsStaging && staging && failure.code === 'EEXIST')
+                message = 'A WOWCube updater is already running or its temporary files are still present.';
+            else if (!launching && failure.code === 'ENOSPC')
+                message = 'There is not enough disk space to copy the WOWCube updater to your user profile. Free some space and try again.';
+            else if (!launching)
+                message = 'Could not prepare the WOWCube updater in your user profile. ' + failure.message;
+            else
+                message = 'Could not run the WOWCube updater. ' + failure.message;
+            this._channel.appendLine(staging ? message + ' Temporary folder: ' + staging : message);
+            void vscode.window.showErrorMessage(message);
+        }
+        finally {
+            if (ownsStaging && staging) {
+                try {
+                    await fs.promises.rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+                }
+                catch (error) {
+                    this._channel.appendLine('Could not clean up the WOWCube updater folder ' + staging + '. ' + error.message);
+                }
+            }
+            this.closeEmitter.fire(0);
+            this.checkingForUpdates = false;
+        }
+    }
     async doUpdate() {
         return new Promise((resolve, reject) => {
             var out = new Array();
@@ -282,6 +369,10 @@ class SettingsViewProvider {
             }
             var currVersion = globals.currentVersion;
             var endpoint = globals.updateEndpoint;
+            if (windows) {
+                this.doWindowsUpdate(updater, wdkPath, currVersion, endpoint).then(resolve, reject);
+                return;
+            }
             const onExit = (_error, stdout, stderr) => {
                 if (stderr && stderr.length > 0) {
                     out.push(stderr);
@@ -303,9 +394,7 @@ class SettingsViewProvider {
                     resolve();
                 }
             };
-            const child = windows
-                ? cp.execFile(updater, ["check", "-cr", currVersion, "-chu", "-tf", wdkPath, "-de", endpoint], onExit)
-                : cp.exec('"' + updater + '" check -cr ' + currVersion + ' -chu -tf "' + wdkPath + '" -de ' + endpoint, { cwd: "" }, onExit);
+            const child = cp.exec('"' + updater + '" check -cr ' + currVersion + ' -chu -tf "' + wdkPath + '" -de ' + endpoint, { cwd: "" }, onExit);
         });
     }
     validateSDKPath(path) {

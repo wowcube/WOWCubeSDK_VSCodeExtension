@@ -51,7 +51,8 @@ Although the extension can be used on Linux, it provides limited functionality a
 ## Release Notes
 
 ### 3.3.0
-* Improvents of the build system
+* Improvements of the build system
+* Improvements of the devkit updater for Windows
 
 ### 3.2.0
 * Adapting to the latest changes in OctaviOS
