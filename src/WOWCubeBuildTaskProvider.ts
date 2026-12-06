@@ -13,7 +13,7 @@ import { NameBeautifier } from "./NameBeautifier";
 import { ResourceBuilder } from './ResourceBuilder';
 import { DeviceDeployment } from './DeviceDeployment';
 import { BuildPrerequisites } from './BuildPrerequisites';
-import { buildWindowsSimulator } from './WindowsSimulatorBuilder';
+import { buildSimulator } from './SimulatorBuild';
 import { CMakeBuildCache } from './CMakeBuildCache';
 import {runBuildProcess} from './BuildProcess';
 
@@ -232,40 +232,11 @@ class WOWCubeBuildTaskTerminal implements vscode.Pseudoterminal
 	{
 		const tools = await BuildPrerequisites.require('simulator');
 		await this.doBuildResources();
-		const sdkpath = path.join(Configuration.getWOWSDKPath(), 'sdk', Configuration.getCurrentVersion(), 'c');
-		const buildScript = path.join(sdkpath, 'octavios', 'apps', Configuration.isWindows() ? 'build_sim.cmd' : 'build_sim.sh');
-		const build_json = JSON.parse(fs.readFileSync(path.join(this.workspace, 'wowcubeapp-build.json'), 'utf-8'));
-		const appFolder = path.resolve(this.workspace, build_json.appFolder);
+		const languageRoot = path.join(Configuration.getWOWSDKPath(), 'sdk', Configuration.getCurrentVersion(), 'c');
+		const buildJson = JSON.parse(fs.readFileSync(path.join(this.workspace, 'wowcubeapp-build.json'), 'utf-8'));
+		const appFolder = path.resolve(this.workspace, buildJson.appFolder);
 		this._channel.appendLine('Building simulator...');
-		if(Configuration.isWindows())
-		{
-			if(!tools.vsDevCmd) { throw new Error('Visual Studio C++ environment was not selected.'); }
-			await buildWindowsSimulator(sdkpath, appFolder, tools.vsDevCmd, tools.env, text => this._channel.append(text));
-			return;
-		}
-		await new Promise<void>((resolve, reject) =>
-		{
-			const options = {cwd:appFolder, env:tools.env, windowsHide:true};
-			const proc = cp.spawn('/bin/bash', [buildScript, appFolder], options);
-			proc.stdout?.on('data', data => this._channel.append(data.toString()));
-			proc.stderr?.on('data', data => this._channel.append(data.toString()));
-			proc.on('error', reject);
-			proc.on('close', code => code === 0 ? resolve() : reject(new Error('Simulator build failed with exit code '+code+'.')));
-		});
-		if(await CMakeBuildCache.prepare(path.join(appFolder, 'build-sim'), path.join(sdkpath, 'octavios')))
-		{
-			this._channel.appendLine('SDK source or project location changed. Reset simulator CMake cache.');
-		}
-		this._channel.appendLine('Building simulator...');
-        if(Configuration.isWindows())
-        {
-            await runBuildProcess(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', '""%WOWCUBE_BUILD_SCRIPT%" "%WOWCUBE_BUILD_FOLDER%""'],
-                {cwd:appFolder, env:{...tools.env, WOWCUBE_BUILD_SCRIPT:buildScript, WOWCUBE_BUILD_FOLDER:appFolder}}, text => this._channel.append(text), this.signal);
-        }
-        else
-        {
-            await runBuildProcess('/bin/bash', [buildScript, appFolder], {cwd:appFolder, env:tools.env}, text => this._channel.append(text), this.signal);
-        }
+		await buildSimulator(languageRoot, appFolder, tools, text => this._channel.append(text), this.signal);
 	}
 
 	private async doBuildARMModule(deploy:boolean = true):Promise<void>

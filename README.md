@@ -50,6 +50,21 @@ Although the extension can be used on Linux, it provides limited functionality a
 
 ## Release Notes
 
+### 3.3.0
+* Improvents of the build system
+
+### 3.2.0
+* Adapting to the latest changes in OctaviOS
+
+### 3.1.0
+* Supporting AI-Assisted Development, Claude and Codex.
+
+### 3.0.0
+* ATTENTION!
+* Starting with this version, support for developing applications for the CubiOS operating system has been DISCONTINUED !
+*
+* This is the first version of the extension for the OctaviOS operating system.
+
 ### 2.5.5
 * Fixed the inability to use nested folders in С++ project structure
 
